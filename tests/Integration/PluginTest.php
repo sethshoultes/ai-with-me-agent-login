@@ -126,6 +126,42 @@ class PluginTest extends WP_UnitTestCase {
 		$this->assertFalse( wp_check_password( 'old-pass', get_userdata( $uid )->user_pass ), 'the old hash no longer validates' );
 	}
 
+	public function test_deactivation_scrambles_each_agent_with_its_own_random_password_and_leaves_people_alone(): void {
+		Plugin::activate( false, false );
+		$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$person = self::factory()->user->create( array( 'role' => 'author' ) );
+		wp_set_password( 'person-pass', $person );
+		clean_user_cache( $person );
+		$person_hash = get_userdata( $person )->user_pass;
+		$first       = (int) \AIWithMeAgentLogin\Agents::row( \AIWithMeAgentLogin\Agents::approve( 'one@example.com', 'author', $admin ) )['user_id'];
+		$second      = (int) \AIWithMeAgentLogin\Agents::row( \AIWithMeAgentLogin\Agents::approve( 'two@example.com', 'author', $admin ) )['user_id'];
+		$generated   = array();
+		$capture     = static function ( $password ) use ( &$generated ) {
+			// The first value gets an edge space, which the extra special characters can produce on their own.
+			if ( array() === $generated ) {
+				$password = ' ' . substr( $password, 1 );
+			}
+			$generated[] = $password;
+			return $password;
+		};
+		add_filter( 'random_password', $capture );
+		Plugin::deactivate( false, false );
+		remove_filter( 'random_password', $capture );
+		clean_user_cache( $person );
+		$this->assertSame( $person_hash, get_userdata( $person )->user_pass, 'a person who is not an agent keeps their hash' );
+		$this->assertTrue( wp_check_password( 'person-pass', get_userdata( $person )->user_pass ), 'and can still sign in with it' );
+		$this->assertCount( 2, $generated, 'one generated password per agent' );
+		$this->assertNotSame( $generated[0], $generated[1], 'each agent gets its own value, not a fixed one' );
+		foreach ( $generated as $password ) {
+			$this->assertSame( 64, strlen( $password ) );
+		}
+		foreach ( array( $first, $second ) as $uid ) {
+			clean_user_cache( $uid );
+			// wp_hash_password() trims, so a generated value with an edge space (an extra special character) checks trimmed, as sign-in does.
+			$this->assertTrue( in_array( true, array_map( static fn( $p ) => wp_check_password( trim( $p ), get_userdata( $uid )->user_pass ), $generated ), true ), 'the agent holds one of the generated values' );
+		}
+	}
+
 	public function test_deactivation_clears_scheduled_sends_that_carry_an_agent_id(): void {
 		wp_schedule_single_event( time() + 60, \AIWithMeAgentLogin\Request::SEND_EVENT, array( 5 ) );
 		$this->assertNotFalse( wp_next_scheduled( \AIWithMeAgentLogin\Request::SEND_EVENT, array( 5 ) ), 'control: scheduled' );

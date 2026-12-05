@@ -17,8 +17,8 @@ final class Link {
 	/** Opens or clicks allowed per IP bucket in the window. */
 	private const IP_LIMIT = 30;
 
-	/** @var callable|null A test seam: receives each header line in place of header(). */
-	public static $sender = null;
+	/** @var callable|null A test seam: receives each header line in place of header(). Set only through set_sender(). */
+	private static $sender = null;
 
 	/** The window, in seconds. */
 	private const IP_WINDOW = 600;
@@ -59,6 +59,11 @@ final class Link {
 				header( $line );
 			}
 		}
+	}
+
+	/** Tests only: route each header line to $sender instead of header(); null restores header(). */
+	public static function set_sender( ?callable $sender ): void {
+		self::$sender = $sender;
 	}
 
 	/** The fixed header lines the link page adds to the no-cache set. @return string[] */

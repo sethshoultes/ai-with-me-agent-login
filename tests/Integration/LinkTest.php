@@ -362,15 +362,17 @@ class LinkTest extends WP_UnitTestCase {
 
 	public function test_handle_sends_the_link_headers(): void {
 		$sent         = array();
-		Link::$sender = static function ( $line ) use ( &$sent ) {
-			$sent[] = $line;
-		};
+		Link::set_sender(
+			static function ( $line ) use ( &$sent ) {
+				$sent[] = $line;
+			}
+		);
 		ob_start();
 		try {
 			Link::respond( $this->mint() );
 		} finally {
 			ob_end_clean();
-			Link::$sender = null;
+			Link::set_sender( null );
 		}
 		$this->assertSame( Link::headers(), $sent );
 		$this->assertContains( 'Referrer-Policy: same-origin', $sent );
