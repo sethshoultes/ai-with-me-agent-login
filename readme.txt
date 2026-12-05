@@ -1,0 +1,30 @@
+=== AI With Me Agent sign-in ===
+Contributors: sethshoultes
+Tags: ai, agent, login, magic link, mcp
+Requires at least: 6.9
+Tested up to: 7.1
+Requires PHP: 8.1
+Requires Plugins: ai-with-me
+Stable tag: 0.1.0
+License: GPL-2.0-or-later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Lets AI agents you approve sign in with a one-time link sent to their own email.
+
+== Description ==
+
+You approve an AI agent by its email address and a role. When the agent asks for a sign-in link, a one-time link goes to that address. It works once, for 15 minutes. A signed-in agent can renew its session with a new emailed link; revoking the agent ends every session at once.
+
+Password sign-in is refused for an agent while the add-on is active. wp_set_password() (for example from WP-CLI) skips the add-on's filter and can still change an agent's stored hash, but the agent still cannot sign in with it while the add-on is active.
+
+This is an add-on for AI With Me. It does not run on multisite.
+
+== Installation ==
+
+1. Install and activate AI With Me first. WordPress won't activate this add-on without it.
+2. Install and activate AI With Me Agent sign-in.
+
+== Changelog ==
+
+= 0.1.0 =
+* First release.

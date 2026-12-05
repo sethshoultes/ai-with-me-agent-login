@@ -1,0 +1,31 @@
+{
+	"name": "ai-with-me/ai-with-me-agent-login",
+	"description": "AI With Me Agent sign-in: an add-on that lets AI agents the site owner approves sign in with one-time email links.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"require": {
+		"php": ">=8.1"
+	},
+	"require-dev": {
+		"phpunit/phpunit": "^9.6",
+		"yoast/phpunit-polyfills": "^2",
+		"wp-coding-standards/wpcs": "^3"
+	},
+	"autoload": {
+		"psr-4": {
+			"AIWithMeAgentLogin\\": "src/"
+		}
+	},
+	"scripts": {
+		"test": "wp-env run tests-cli --env-cwd=wp-content/plugins/ai-with-me-agent-login vendor/bin/phpunit",
+		"cs": "phpcs"
+	},
+	"config": {
+		"platform": {
+			"php": "8.1"
+		},
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		}
+	}
+}
