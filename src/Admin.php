@@ -1,6 +1,7 @@
 <?php
 /**
- * The owner's settings page: approve and revoke agents, warnings, the mail card and the event list.
+ * The owner's settings page: approve and revoke agents, warnings, the mail card and the event list, in AI With Me's look:
+ * a grey ground, white cards, one blue button; the style is assets/admin.css.
  *
  * @package AIWithMeAgentLogin
  */
@@ -25,18 +26,71 @@ final class Admin {
 
 	public static function hook(): void {
 		add_action( 'admin_menu', array( self::class, 'add_page' ) );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
+		add_action( 'admin_page_access_denied', array( self::class, 'redirect_old' ) );
 		add_action( 'admin_post_' . self::APPROVE, array( self::class, 'post_approve' ) );
 		add_action( 'admin_post_' . self::REVOKE, array( self::class, 'post_revoke' ) );
 	}
 
+	/** AI With Me's own admin menu, when the installed core has one. */
+	private const CORE_MENU = 'ai-with-me';
+
+	/** Whether core has its own admin menu to put this page under. */
+	public static function core_menu(): bool {
+		return class_exists( '\\AIWithMe\\Admin\\Menu' );
+	}
+
+	/** The parent the page goes under: core's AI With Me menu, else Settings, as before core had one. */
+	public static function parent_for( bool $core_menu ): string {
+		return $core_menu ? self::CORE_MENU : 'options-general.php';
+	}
+
+	/** The page's address under that parent. */
+	public static function url_for( bool $core_menu ): string {
+		return admin_url( ( $core_menu ? 'admin.php' : 'options-general.php' ) . '?page=' . self::SLUG );
+	}
+
+	/** The page's hook suffix, once registered: the stylesheet loads on this page only. */
+	private static string $hook = '';
+
 	public static function add_page(): void {
-		add_options_page(
+		$core_menu  = self::core_menu();
+		self::$hook = (string) add_submenu_page(
+			self::parent_for( $core_menu ),
 			__( 'AI With Me: Agent sign-in', 'ai-with-me-agent-login' ),
-			__( 'AI With Me: Agent sign-in', 'ai-with-me-agent-login' ),
+			$core_menu ? __( 'Agent sign-in', 'ai-with-me-agent-login' ) : __( 'AI With Me: Agent sign-in', 'ai-with-me-agent-login' ),
 			'manage_options',
 			self::SLUG,
 			array( self::class, 'print_page' )
 		);
+	}
+
+	/**
+	 * On admin_enqueue_scripts: the page's own stylesheet, on this page only.
+	 *
+	 * @param string $hook The current admin page's hook suffix.
+	 */
+	public static function enqueue( string $hook ): void {
+		if ( '' === self::$hook || self::$hook !== $hook ) {
+			return;
+		}
+		$file = dirname( AIWM_AGENT_LOGIN_FILE ) . '/assets/admin.css';
+		wp_enqueue_style( 'aiwm-agent-login', plugins_url( 'assets/admin.css', AIWM_AGENT_LOGIN_FILE ), array(), (string) ( file_exists( $file ) ? filemtime( $file ) : '1' ) );
+	}
+
+	/** On admin_page_access_denied: a saved Settings link to this page goes to its place under AI With Me. */
+	public static function redirect_old(): void {
+		global $pagenow;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- compared with a fixed slug, nothing is done with it.
+		if ( self::should_redirect( self::core_menu(), (string) $pagenow, $_GET['page'] ?? null ) ) {
+			wp_safe_redirect( self::url() );
+			exit;
+		}
+	}
+
+	/** Whether a request for $page on $pagenow is this page's old Settings address, with core's menu now its home. */
+	public static function should_redirect( bool $core_menu, string $pagenow, mixed $page ): bool {
+		return $core_menu && 'options-general.php' === $pagenow && self::SLUG === $page;
 	}
 
 	public static function print_page(): void {
@@ -45,7 +99,7 @@ final class Admin {
 
 	/** The page's URL. */
 	public static function url(): string {
-		return admin_url( 'options-general.php?page=' . self::SLUG );
+		return self::url_for( self::core_menu() );
 	}
 
 	/** Keeps a message for the current user's next page view. */
@@ -66,7 +120,12 @@ final class Admin {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
-		return '<div class="wrap"><h1>' . esc_html__( 'AI With Me: Agent sign-in', 'ai-with-me-agent-login' ) . '</h1>'
+		$back = self::core_menu()
+			? '<a class="aiwm-al-back" href="' . esc_url( admin_url( 'admin.php?page=' . self::CORE_MENU . '#more' ) ) . '">' . esc_html__( 'AI With Me', 'ai-with-me-agent-login' ) . '</a>'
+			: '';
+		return '<div class="wrap aiwm-al"><header class="aiwm-al-head">' . $back . '<h1>' . esc_html__( 'Agent sign-in', 'ai-with-me-agent-login' ) . '</h1>'
+			. '<p>' . esc_html__( 'Let an AI agent you approve sign in to this site with a one-time link sent to its own inbox.', 'ai-with-me-agent-login' ) . '</p></header>'
+			. '<hr class="wp-header-end">'
 			. self::notice() . self::warnings() . self::approve_form() . self::agents_table()
 			. MailCheck::card() . self::events_list() . '</div>';
 	}
@@ -133,7 +192,7 @@ final class Admin {
 			return '';
 		}
 		delete_transient( $key );
-		return '<div class="notice notice-info"><p>' . esc_html( $message ) . '</p></div>';
+		return '<div class="aiwm-al-note" role="status"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
 	/** The proxy and two-factor warnings that apply. */
@@ -141,17 +200,17 @@ final class Admin {
 		$out = '';
 		$ip  = (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- only tested with filter_var.
 		if ( '' !== $ip && ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) && ! has_filter( 'aiwm_client_ip' ) ) {
-			$out .= '<div class="notice notice-warning"><p>' . esc_html__( 'This site sees visitors at a private or loopback address, so it may be behind a proxy. Sign-in limits would then treat every visitor as one. Add an aiwm_client_ip filter that returns the real address.', 'ai-with-me-agent-login' ) . '</p></div>';
+			$out .= '<div class="aiwm-al-note aiwm-al-warn"><p>' . esc_html__( 'This site sees visitors at a private or loopback address, so it may be behind a proxy. Sign-in limits would then treat every visitor as one. Add an aiwm_client_ip filter that returns the real address.', 'ai-with-me-agent-login' ) . '</p></div>';
 		}
 		if ( class_exists( 'Two_Factor_Core' ) ) {
-			$out .= '<div class="notice notice-warning"><p>' . esc_html__( 'The Two Factor plugin is active. It stops an agent at its prompt after the emailed link, so exempt agent users there, or the agent cannot sign in.', 'ai-with-me-agent-login' ) . '</p></div>';
+			$out .= '<div class="aiwm-al-note aiwm-al-warn"><p>' . esc_html__( 'The Two Factor plugin is active. It stops an agent at its prompt after the emailed link, so exempt agent users there, or the agent cannot sign in.', 'ai-with-me-agent-login' ) . '</p></div>';
 		}
 		return $out;
 	}
 
 	private static function approve_form(): string {
 		if ( ! self::can_manage_agents() ) {
-			return '<p>' . esc_html__( 'Approving and revoking agents needs a user who can manage options, create users and promote users.', 'ai-with-me-agent-login' ) . '</p>';
+			return '<section class="aiwm-al-card"><p class="aiwm-al-muted">' . esc_html__( 'Approving and revoking agents needs a user who can manage options, create users and promote users.', 'ai-with-me-agent-login' ) . '</p></section>';
 		}
 		$options = '';
 		$means   = '';
@@ -159,15 +218,29 @@ final class Admin {
 			$options .= sprintf( '<option value="%s"%s>%s</option>', esc_attr( $slug ), selected( 'author', $slug, false ), esc_html( translate_user_role( $role['name'] ) ) );
 			$means   .= sprintf( '<li><strong>%s</strong>: %s</li>', esc_html( translate_user_role( $role['name'] ) ), esc_html( self::meaning( $slug ) ) );
 		}
+		// Seth asked where this address comes from (2026-12-06): most AI apps connect without it, so say so first.
+		$connect = esc_html__( 'Connect an AI app', 'ai-with-me-agent-login' );
+		if ( self::core_menu() ) {
+			$connect = '<a href="' . esc_url( admin_url( 'admin.php?page=' . self::CORE_MENU . '#connect' ) ) . '">' . $connect . '</a>';
+		}
+		$intro = sprintf(
+			/* translators: %s: "Connect an AI app", linked to that part of the AI With Me page. */
+			esc_html__( "Most AI apps don't need this: connect them under %s. This is only for an AI that opens your site in its own browser.", 'ai-with-me-agent-login' ),
+			$connect
+		);
 		return sprintf(
-			'<h2>%s</h2><form method="post" action="%s">%s<input type="hidden" name="action" value="%s"><p><label for="aiwm_agent_email">%s</label> <input type="email" name="email" id="aiwm_agent_email" class="regular-text" required></p><p><label for="aiwm_agent_role">%s</label> <select name="role" id="aiwm_agent_role">%s</select></p><ul>%s</ul><p><strong>%s</strong></p><p><button type="submit" class="button button-primary">%s</button></p></form>',
+			'<section class="aiwm-al-card"><p class="aiwm-al-intro">%s</p><h2>%s</h2><p class="aiwm-al-muted">%s</p><form method="post" action="%s" class="aiwm-al-form">%s<input type="hidden" name="action" value="%s"><div class="aiwm-al-fields"><p><label for="aiwm_agent_email">%s</label><input type="email" name="email" id="aiwm_agent_email" aria-describedby="aiwm_agent_email_help" required><span class="aiwm-al-help" id="aiwm_agent_email_help">%s</span></p><p><label for="aiwm_agent_role">%s</label><select name="role" id="aiwm_agent_role">%s</select></p></div><details class="aiwm-al-more"><summary>%s</summary><ul>%s</ul></details><p class="aiwm-al-warning">%s</p><p><button type="submit" class="aiwm-al-primary">%s</button></p></form></section>',
+			$intro, // Escaped above; the link is built from escaped parts.
 			esc_html__( 'Approve an agent', 'ai-with-me-agent-login' ),
+			esc_html__( 'The agent gets its own user, with the role you pick, and asks for a link on the login page.', 'ai-with-me-agent-login' ),
 			esc_url( admin_url( 'admin-post.php' ) ),
 			self::nonce_field( self::APPROVE ),
 			esc_attr( self::APPROVE ),
-			esc_html__( 'Email address', 'ai-with-me-agent-login' ),
+			esc_html__( "The agent's own email address", 'ai-with-me-agent-login' ),
+			esc_html__( 'An inbox the AI itself reads, not yours. The sign-in link goes there.', 'ai-with-me-agent-login' ),
 			esc_html__( 'Role', 'ai-with-me-agent-login' ),
 			$options, // Built above from escaped parts.
+			esc_html__( 'What each role can do', 'ai-with-me-agent-login' ),
 			$means, // Built above from escaped parts.
 			esc_html__( 'Anyone who can read this inbox can sign in with this role.', 'ai-with-me-agent-login' ),
 			esc_html__( 'Approve', 'ai-with-me-agent-login' )
@@ -193,33 +266,34 @@ final class Admin {
 			$approver = get_userdata( (int) $agent['approved_by'] );
 			$state    = null === $agent['revoked_at']
 				? ( ! self::can_manage_agents() ? '' : sprintf(
-					'<form method="post" action="%s">%s<input type="hidden" name="action" value="%s"><input type="hidden" name="agent_id" value="%d"><button type="submit" class="button">%s</button></form>',
+					'<form method="post" action="%s">%s<input type="hidden" name="action" value="%s"><input type="hidden" name="agent_id" value="%d"><button type="submit" class="aiwm-al-text-button">%s</button></form>',
 					esc_url( admin_url( 'admin-post.php' ) ),
 					self::nonce_field( self::REVOKE ),
 					esc_attr( self::REVOKE ),
 					(int) $agent['id'],
 					esc_html__( 'Revoke', 'ai-with-me-agent-login' )
 				) )
-				/* translators: %s: the date. */
-				: esc_html( sprintf( __( 'Revoked %s', 'ai-with-me-agent-login' ), self::when( (string) $agent['revoked_at'] ) ) );
-			$rows .= sprintf(
-				'<tr><td>%s</td><td>%s</td><td>%s, %s</td><td>%s</td></tr>',
+				: '<span class="aiwm-al-revoked">' . esc_html__( 'Revoked', 'ai-with-me-agent-login' ) . '</span> <span class="aiwm-al-when">' . esc_html( self::when( (string) $agent['revoked_at'] ) ) . '</span>';
+			$rows    .= sprintf(
+				'<tr><td>%s</td><td>%s</td><td><span class="aiwm-al-phone-only">%s </span>%s, %s</td><td>%s</td></tr>',
 				esc_html( $user ? $user->user_email : '' ),
 				esc_html( translate_user_role( (string) ( wp_roles()->roles[ $agent['role'] ]['name'] ?? $agent['role'] ) ) ),
+				esc_html__( 'Approved by', 'ai-with-me-agent-login' ),
 				esc_html( $approver ? $approver->user_login : '' ),
 				esc_html( self::when( (string) $agent['approved_at'] ) ),
 				$state
 			);
 		}
 		if ( '' === $rows ) {
-			return '<h2>' . esc_html__( 'Agents', 'ai-with-me-agent-login' ) . '</h2><p>' . esc_html__( 'No agents yet.', 'ai-with-me-agent-login' ) . '</p>';
+			return '<section class="aiwm-al-card"><h2>' . esc_html__( 'Agents', 'ai-with-me-agent-login' ) . '</h2><p class="aiwm-al-muted">' . esc_html__( 'No agents yet.', 'ai-with-me-agent-login' ) . '</p></section>';
 		}
 		return sprintf(
-			'<h2>%s</h2><table class="widefat striped"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>%s</tbody></table>',
+			'<section class="aiwm-al-card"><h2>%s</h2><div class="aiwm-al-scroll"><table class="aiwm-al-table"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th><span class="screen-reader-text">%s</span></th></tr></thead><tbody>%s</tbody></table></div></section>',
 			esc_html__( 'Agents', 'ai-with-me-agent-login' ),
 			esc_html__( 'Email', 'ai-with-me-agent-login' ),
 			esc_html__( 'Role', 'ai-with-me-agent-login' ),
 			esc_html__( 'Approved by', 'ai-with-me-agent-login' ),
+			esc_html__( 'Revoke', 'ai-with-me-agent-login' ),
 			$rows
 		);
 	}
@@ -234,9 +308,9 @@ final class Admin {
 				esc_html( null === $event['agent_id'] ? '' : '#' . $event['agent_id'] )
 			);
 		}
-		$body = '' === $rows ? '<p>' . esc_html__( 'Nothing in the last 30 days.', 'ai-with-me-agent-login' ) . '</p>'
-			: '<table class="widefat striped"><tbody>' . $rows . '</tbody></table>';
-		return '<h2>' . esc_html__( 'Last 30 days', 'ai-with-me-agent-login' ) . '</h2>' . $body;
+		$body = '' === $rows ? '<p class="aiwm-al-muted">' . esc_html__( 'Nothing in the last 30 days.', 'ai-with-me-agent-login' ) . '</p>'
+			: '<div class="aiwm-al-scroll"><table class="aiwm-al-table"><tbody>' . $rows . '</tbody></table></div>';
+		return '<details class="aiwm-al-card aiwm-al-log"><summary><h2>' . esc_html__( 'Last 30 days', 'ai-with-me-agent-login' ) . '</h2></summary>' . $body . '</details>';
 	}
 
 	/** A stored UTC time, in the site's own format and zone. */

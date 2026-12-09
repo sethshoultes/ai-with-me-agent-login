@@ -83,11 +83,19 @@ final class MailCheck {
 			),
 			admin_url( 'admin-post.php' )
 		);
-		$sent = wp_mail(
+		$site = Mail::site_name();
+		$sent = Mail::send(
 			$user->user_email,
 			/* translators: %s: the site name. */
-			sprintf( __( 'Mail test for %s', 'ai-with-me-agent-login' ), wp_specialchars_decode( get_option( 'blogname' ), ENT_QUOTES ) ),
-			sprintf( "This site can email you. Open this link while signed in to confirm. It works once, for 24 hours.\n\n%s\n", $url )
+			sprintf( __( 'Mail test for %s', 'ai-with-me-agent-login' ), $site ),
+			array(
+				'heading' => __( 'This site can email you', 'ai-with-me-agent-login' ),
+				'line'    => __( 'Open this link while signed in to confirm. It works once, for 24 hours.', 'ai-with-me-agent-login' ),
+				'action'  => __( 'Confirm', 'ai-with-me-agent-login' ),
+				'url'     => $url,
+				/* translators: %s: the site name. */
+				'footer'  => sprintf( __( 'Sent by %s through AI With Me Agent sign-in, because you pressed Send a test.', 'ai-with-me-agent-login' ), $site ),
+			)
 		);
 		return $sent ? __( 'Test sent. Open the link in your inbox to confirm.', 'ai-with-me-agent-login' ) : __( 'The test could not be sent.', 'ai-with-me-agent-login' );
 	}
@@ -128,7 +136,7 @@ final class MailCheck {
 		}
 		$failed = count( array_filter( Events::recent( 30 ), static fn( $e ) => 'send_failed' === $e['event'] ) );
 		return sprintf(
-			'<h2>%s</h2><p>%s</p><p>%s</p>%s<p>%s</p><form method="post" action="%s">%s<input type="hidden" name="action" value="%s"><button type="submit" class="button">%s</button></form>',
+			'<section class="aiwm-al-card"><h2>%s</h2><p>%s</p><p class="aiwm-al-muted">%s</p>%s<p class="aiwm-al-muted">%s</p><form method="post" action="%s">%s<input type="hidden" name="action" value="%s"><button type="submit" class="aiwm-al-soft-button">%s</button></form></section>',
 			esc_html__( 'Can this site send mail?', 'ai-with-me-agent-login' ),
 			esc_html( self::mailer() ),
 			esc_html( $delivery ),

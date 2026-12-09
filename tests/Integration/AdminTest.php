@@ -42,6 +42,41 @@ class AdminTest extends WP_UnitTestCase {
 		$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
 	}
 
+	public function test_the_page_goes_under_core_menu_when_core_has_one_else_settings(): void {
+		$this->assertSame( 'ai-with-me', Admin::parent_for( true ) );
+		$this->assertSame( admin_url( 'admin.php?page=' . Admin::SLUG ), Admin::url_for( true ) );
+		$this->assertSame( 'options-general.php', Admin::parent_for( false ) );
+		$this->assertSame( admin_url( 'options-general.php?page=' . Admin::SLUG ), Admin::url_for( false ) );
+		// The core this suite loads has no menu of its own, so the page stays under Settings, as before.
+		$this->assertFalse( Admin::core_menu() );
+		$this->assertSame( Admin::url_for( false ), Admin::url() );
+	}
+
+	public function test_should_redirect_only_the_old_settings_address_and_only_with_core_menu(): void {
+		$this->assertTrue( Admin::should_redirect( true, 'options-general.php', Admin::SLUG ) );
+		$this->assertFalse( Admin::should_redirect( false, 'options-general.php', Admin::SLUG ), 'no core menu: Settings is the page' );
+		$this->assertFalse( Admin::should_redirect( true, 'options-general.php', 'other-page' ) );
+		$this->assertFalse( Admin::should_redirect( true, 'admin.php', Admin::SLUG ), 'the new address never redirects to itself' );
+		$this->assertFalse( Admin::should_redirect( true, 'options-general.php', array( Admin::SLUG ) ) );
+		$this->assertFalse( Admin::should_redirect( true, 'options-general.php', null ) );
+	}
+
+	public function test_the_old_settings_address_redirects_only_when_core_has_a_menu(): void {
+		global $pagenow;
+		$pagenow      = 'options-general.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride
+		$_GET['page'] = Admin::SLUG;
+		$redirected   = null;
+		$catch        = static function ( $location ) use ( &$redirected ) {
+			$redirected = $location;
+			return false;
+		};
+		add_filter( 'wp_redirect', $catch );
+		Admin::redirect_old();
+		remove_filter( 'wp_redirect', $catch );
+		unset( $_GET['page'] );
+		$this->assertNull( $redirected, 'with no core menu, Settings is still the page, so nothing redirects' );
+	}
+
 	public function test_page_needs_manage_options(): void {
 		$this->assertStringContainsString( 'Anyone who can read this inbox can sign in with this role.', Admin::page() );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
@@ -201,5 +236,52 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'id="_wpnonce"', $page );
 		add_filter( 'gettext_with_context', static fn( $t, $o, $c ) => 'User role' === $c && 'Author' === $o ? 'Auteur' : $t, 10, 3 );
 		$this->assertStringContainsString( '<td>Auteur</td>', Admin::page() );
+	}
+
+	public function test_the_page_is_white_cards_with_one_blue_button_in_the_ai_with_me_look(): void {
+		Agents::approve( 'muse@example.com', 'author', $this->admin );
+		$page = Admin::page();
+		$this->assertStringStartsWith( '<div class="wrap aiwm-al">', $page );
+		$this->assertStringContainsString( '<h1>Agent sign-in</h1>', $page );
+		$this->assertSame( 1, substr_count( $page, 'class="aiwm-al-primary"' ), 'one blue button: Approve' );
+		$this->assertSame( 3, substr_count( $page, '<section class="aiwm-al-card">' ), 'approve, agents, mail' );
+		$this->assertStringContainsString( '<details class="aiwm-al-card aiwm-al-log">', $page, 'the event list sits behind a toggle' );
+		$this->assertStringContainsString( '<details class="aiwm-al-more"><summary>What each role can do</summary>', $page );
+		$this->assertStringNotContainsString( 'widefat', $page );
+		$this->assertStringNotContainsString( 'class="button', $page, "no WordPress button styles left" );
+		$this->assertStringNotContainsString( 'aiwm-al-back', $page, 'no link back to a core menu this core does not have' );
+	}
+
+	public function test_a_revoked_agent_has_its_label_and_each_approval_line_says_who_approved(): void {
+		$gone = Agents::approve( 'gone@example.com', 'author', $this->admin );
+		Agents::revoke( (int) $gone, $this->admin );
+		$page = Admin::page();
+		$this->assertSame( 1, substr_count( $page, '<span class="aiwm-al-revoked">Revoked</span> <span class="aiwm-al-when">' ), 'the revoked row has its label and date' );
+		$this->assertStringContainsString( '<td><span class="aiwm-al-phone-only">Approved by </span>' . esc_html( get_userdata( $this->admin )->user_login ) . ', ', $page, 'a phone reads who approved without the header' );
+	}
+
+	public function test_the_form_says_whose_address_it_is_and_that_most_apps_need_none(): void {
+		$page = Admin::page();
+		$card = substr( $page, strpos( $page, '<section class="aiwm-al-card"><p class="aiwm-al-intro">' ) );
+		$this->assertStringStartsWith( '<section class="aiwm-al-card"><p class="aiwm-al-intro">Most AI apps don&#039;t need this: connect them under Connect an AI app. This is only for an AI that opens your site in its own browser.</p><h2>Approve an agent</h2>', $card, 'the line comes first in the card' );
+		$this->assertStringContainsString( '<label for="aiwm_agent_email">The agent&#039;s own email address</label>', $page );
+		$this->assertStringContainsString( 'aria-describedby="aiwm_agent_email_help"', $page );
+		$this->assertStringContainsString( '<span class="aiwm-al-help" id="aiwm_agent_email_help">An inbox the AI itself reads, not yours. The sign-in link goes there.</span>', $page );
+		$this->assertStringContainsString( 'Anyone who can read this inbox can sign in with this role.', $page );
+		// The core this suite loads has no AI With Me page, so there is no #connect to link to.
+		$this->assertFalse( Admin::core_menu() );
+		$this->assertStringNotContainsString( '#connect', $page );
+	}
+
+	public function test_the_stylesheet_loads_on_this_page_only(): void {
+		Admin::add_page();
+		$hook = get_plugin_page_hookname( Admin::SLUG, Admin::parent_for( Admin::core_menu() ) );
+		Admin::enqueue( 'index.php' );
+		$this->assertFalse( wp_style_is( 'aiwm-agent-login', 'enqueued' ), 'not on another admin page' );
+		Admin::enqueue( $hook );
+		$this->assertTrue( wp_style_is( 'aiwm-agent-login', 'enqueued' ) );
+		$this->assertStringEndsWith( '/assets/admin.css', wp_styles()->registered['aiwm-agent-login']->src );
+		$this->assertFileExists( dirname( __DIR__, 2 ) . '/assets/admin.css', 'the file ships with the plugin' );
+		wp_dequeue_style( 'aiwm-agent-login' );
 	}
 }

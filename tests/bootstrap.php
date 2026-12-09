@@ -18,7 +18,7 @@ tests_add_filter(
 		require WP_PLUGIN_DIR . '/ai-with-me/ai-with-me.php';
 		// Booting installs the tables when the version option is missing. At load time that would make them real, not the
 		// temporary ones each test gets, and a test could never drop them. So the plugin loads as if already installed.
-		add_filter( 'pre_option_aiwm_agent_login_schema_version', static fn() => '1' );
+		add_filter( 'pre_option_aiwm_agent_login_schema_version', static fn() => \AIWithMeAgentLogin\Schema::VERSION );
 		require dirname( __DIR__ ) . '/ai-with-me-agent-login.php';
 		remove_all_filters( 'pre_option_aiwm_agent_login_schema_version' );
 	}

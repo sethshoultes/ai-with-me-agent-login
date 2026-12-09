@@ -3,7 +3,7 @@
  * Plugin Name:       AI With Me Agent sign-in
  * Plugin URI:        https://ai-with-me.com
  * Description:       Lets AI agents you approve sign in with a one-time link sent to their own email. An add-on for AI With Me.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Requires Plugins:  ai-with-me
@@ -36,6 +36,7 @@ require_once __DIR__ . '/src/Agents.php';
 require_once __DIR__ . '/src/Guards.php';
 require_once __DIR__ . '/src/Request.php';
 require_once __DIR__ . '/src/Link.php';
+require_once __DIR__ . '/src/Mail.php';
 require_once __DIR__ . '/src/MailCheck.php';
 require_once __DIR__ . '/src/Admin.php';
 require_once __DIR__ . '/src/Plugin.php';

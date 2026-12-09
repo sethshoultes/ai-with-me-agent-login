@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schema {
 
-	public const VERSION        = '1';
+	public const VERSION        = '2';
 	public const VERSION_OPTION = 'aiwm_agent_login_schema_version';
 
 	public static function agents(): string {
@@ -62,9 +62,11 @@ final class Schema {
 				created_at DATETIME NOT NULL,
 				expires_at DATETIME NOT NULL,
 				used_at DATETIME NULL,
+				code_hash CHAR(64) NULL,
 				PRIMARY KEY  (id),
 				UNIQUE KEY token_hash (token_hash),
-				KEY agent_id (agent_id)
+				KEY agent_id (agent_id),
+				KEY agent_code (agent_id, code_hash)
 			) {$charset};"
 		);
 		dbDelta(

@@ -53,9 +53,14 @@ class LinkTest extends WP_UnitTestCase {
 	/** @var string The token in the last mail. */
 	private string $token = '';
 
+	/** @var string The code in the last mail, as shown. */
+	private string $code = '';
+
 	public function mail( $short, $args ) {
-		preg_match( '#[?&]t=([\w-]+)#', $args['message'], $m );
+		preg_match( '#[?&]t=([\w-]+)#', html_entity_decode( $args['message'] ), $m );
 		$this->token = $m[1];
+		preg_match( '#>([0-9A-Z]{4}-[0-9A-Z]{4})<#', $args['message'], $c );
+		$this->code = $c[1] ?? '';
 		return true;
 	}
 
@@ -419,5 +424,192 @@ class LinkTest extends WP_UnitTestCase {
 		}
 		$this->assertStringNotContainsString( 'href=', implode( '', $pages ) );
 		$this->assertStringNotContainsString( '<form', implode( '', $pages ) );
+	}
+
+	/** The one refusal a code gets, escaped as the page shows it. */
+	private function code_refusal(): string {
+		return esc_html( 'That code is not valid or has expired. Ask for a new one.' );
+	}
+
+	private function claim_code( string $email, string $code ): ?string {
+		$was                       = $_SERVER['REQUEST_METHOD'] ?? null;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$out                       = Link::claim_code( $email, $code );
+		$this->restore_method( $was );
+		return $out;
+	}
+
+	public function test_a_code_from_the_mail_signs_in_once(): void {
+		$this->mint();
+		$this->assertMatchesRegularExpression( '#^[0-9A-Z]{4}-[0-9A-Z]{4}$#', $this->code, 'control: the mail carried a code' );
+		$this->assertNull( $this->claim_code( 'muse@example.com', $this->code ) );
+		$this->assertSame( $this->user_id, $this->signed_in_user() );
+		$this->assertSame( array( add_query_arg( 'aiwm_agent_signed_in', '1', admin_url() ) ), $this->redirects, 'a code sign-in redirects with the notice arg' );
+		$this->assertSame( 1, $this->events( 'signed_in' ) );
+
+		$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $this->code ), 'a second use' );
+		$this->assertCount( 1, $this->cookies );
+		$this->assertSame( 1, $this->events( 'refused_code' ) );
+	}
+
+	public function test_an_expired_code_is_refused(): void {
+		global $wpdb;
+		$token = $this->mint();
+		$wpdb->update( Schema::links(), array( 'expires_at' => gmdate( 'Y-m-d H:i:s', time() - 5 ) ), array( 'token_hash' => Request::token_hash( $token ) ) );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $this->code ) );
+		$this->assertSame( array(), $this->cookies );
+		$this->assertNull( $this->link_rows()[0]['used_at'] );
+	}
+
+	public function test_a_code_is_bound_to_its_agent_and_an_unknown_address_reads_the_same(): void {
+		$other = Agents::approve( 'other@example.com', 'author', $this->admin );
+		$this->assertIsInt( $other );
+		$this->mint();
+		$wrong   = $this->claim_code( 'other@example.com', $this->code );
+		$unknown = $this->claim_code( 'nobody@example.com', $this->code );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $wrong, 'another approved agent\'s address' );
+		$this->assertSame( $wrong, $unknown, 'an unknown address gets the same page' );
+		$this->assertSame( array(), $this->cookies );
+		$this->assertSame( 1, $this->events( 'refused_code' ), 'only the approved agent\'s miss is logged' );
+		$this->assertNull( $this->claim_code( 'muse@example.com', $this->code ), 'control: the right address still signs in' );
+	}
+
+	public function test_a_typed_code_is_read_loosely(): void {
+		global $wpdb;
+		$shown  = '01AB-CD10';
+		$typed  = array(
+			'lower case'  => '01ab-cd10',
+			'spaces'      => ' 01AB CD10 ',
+			'no dash'     => '01ABCD10',
+			'O for 0'     => 'O1AB-CD1O',
+			'I and L'     => '0IAB-CDL0',
+			'all at once' => 'oiab - cdlo',
+			'en dash'     => "01AB\u{2013}CD10",
+			'nbsp'        => "01AB\u{00A0}CD10",
+			'zero width'  => "01AB\u{200B}CD10",
+		);
+		$failed = array();
+		foreach ( $typed as $case => $code ) {
+			$wpdb->query( 'DELETE FROM ' . Schema::links() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- own table.
+			// Each case is its own try: the agent's 5 tries per window would close the route at the 6th case.
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( RateLimit::OPTION_PREFIX . 'agent_code_try_' ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$token = $this->mint();
+			$wpdb->update( Schema::links(), array( 'code_hash' => Request::code_hash( $this->agent_id, $shown ) ), array( 'token_hash' => Request::token_hash( $token ) ) );
+			if ( null !== $this->claim_code( 'muse@example.com', $code ) ) {
+				$failed[] = $case;
+			}
+		}
+		$this->assertSame( array(), $failed );
+		$this->assertSame( '01ABCD10', Request::normalise_code( 'oi-ab cd-lo' ) );
+	}
+
+	public function test_five_code_tries_close_the_code_route_but_never_the_link(): void {
+		$token = $this->mint();
+		for ( $i = 0; $i < 5; $i++ ) {
+			$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', 'ZZZZ-ZZZZ' ), "try {$i}" );
+		}
+		$this->assertSame( 0, $this->events( 'refused_code_limited' ), 'control: five tries close nothing yet' );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $this->code ), 'the 6th try, the right code, is refused' );
+		$this->assertNull( $this->link_rows()[0]['used_at'], 'and claims nothing' );
+		$this->assertSame( array(), $this->cookies );
+		$this->claim_code( 'muse@example.com', 'ZZZZ-ZZZZ' );
+		$this->claim_code( 'muse@example.com', $this->code );
+		$this->assertSame( 1, $this->events( 'refused_code_limited' ), 'logged once over 8 tries' );
+		$this->assertSame( 5, $this->events( 'refused_code' ), 'a try on the closed route reaches no claim' );
+		$this->assertStringContainsString( '<form', Link::view( $token ), 'the link from the same mail is still live' );
+		$this->assertNull( $this->post( $token ), 'and still signs in' );
+		$this->assertSame( $this->user_id, $this->signed_in_user() );
+	}
+
+	/** The admin_notices output for the current user, with or without the arg. */
+	private function notice( bool $with_arg ): string {
+		if ( $with_arg ) {
+			$_GET['aiwm_agent_signed_in'] = '1';
+		}
+		ob_start();
+		try {
+			Link::signed_in_notice();
+		} finally {
+			unset( $_GET['aiwm_agent_signed_in'] );
+		}
+		return (string) ob_get_clean();
+	}
+
+	public function test_the_signed_in_notice_names_the_agent_and_the_site_to_agents_only(): void {
+		global $wpdb;
+		update_option( 'blogname', 'Test & Site' );
+		// Written past wp_update_user's own sanitising, so the notice's escaping is what is tested.
+		$wpdb->update( $wpdb->users, array( 'display_name' => 'Muse <b>' ), array( 'ID' => $this->user_id ) );
+		clean_user_cache( $this->user_id );
+		wp_set_current_user( $this->user_id );
+		$this->assertSame( '<div class="notice notice-success is-dismissible"><p>You are signed in as Muse &lt;b&gt; on Test &amp; Site.</p></div>', $this->notice( true ) );
+		$this->assertSame( '', $this->notice( false ), 'no arg, no notice' );
+		wp_set_current_user( $this->admin );
+		$this->assertSame( '', $this->notice( true ), 'an admin who adds the arg by hand sees nothing' );
+		$this->assertNotFalse( has_action( 'admin_notices', array( Link::class, 'signed_in_notice' ) ), 'hooked' );
+	}
+
+	public function test_four_wrong_tries_then_the_right_code_signs_in(): void {
+		$this->mint();
+		for ( $i = 0; $i < 4; $i++ ) {
+			$this->claim_code( 'muse@example.com', 'ZZZZ-ZZZZ' );
+		}
+		$this->assertNull( $this->claim_code( 'muse@example.com', $this->code ), 'the 5th try is still allowed' );
+		$this->assertSame( $this->user_id, $this->signed_in_user() );
+		$this->assertSame( 0, $this->events( 'refused_code_limited' ) );
+	}
+
+	public function test_one_mail_is_one_row_the_link_works_without_the_code_and_dies_with_it(): void {
+		$token = $this->mint();
+		$code  = $this->code;
+		$this->assertCount( 1, $this->link_rows() );
+		$this->assertNull( $this->post( $token ), 'the link signs in when the code was never used' );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $code ), 'and then the code is spent' );
+
+		$token = $this->mint();
+		$this->assertNull( $this->claim_code( 'muse@example.com', $this->code ) );
+		$this->assertStringNotContainsString( '<form', Link::view( $token ), 'once the code is used, the link is too' );
+		$this->assertStringContainsString( 'already used', (string) $this->post( $token ) );
+		$this->assertCount( 2, $this->cookies );
+	}
+
+	public function test_a_row_with_no_code_hash_never_matches(): void {
+		global $wpdb;
+		$token = $this->mint();
+		$wpdb->update( Schema::links(), array( 'code_hash' => null ), array( 'token_hash' => Request::token_hash( $token ) ) );
+		foreach ( array( $this->code, '', '0000-0000' ) as $code ) {
+			$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $code ), $code );
+		}
+		$this->assertNull( $this->link_rows()[0]['used_at'] );
+		$this->assertSame( array(), $this->cookies );
+	}
+
+	public function test_a_revoked_agents_code_is_refused(): void {
+		global $wpdb;
+		$this->mint();
+		$wpdb->update( Schema::agents(), array( 'revoked_at' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->agent_id ) );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $this->claim_code( 'muse@example.com', $this->code ) );
+		$this->assertNull( $this->link_rows()[0]['used_at'], 'the row is never claimed' );
+		$this->assertSame( array(), $this->cookies );
+	}
+
+	public function test_a_plugin_refusal_after_a_code_claim_puts_that_row_back_as_expired(): void {
+		$ban   = static fn( $user ) => new WP_Error( 'banned', 'no' );
+		$token = $this->mint();
+		add_filter( 'wp_authenticate_user', $ban );
+		$page = $this->claim_code( 'muse@example.com', $this->code );
+		remove_filter( 'wp_authenticate_user', $ban );
+		$this->assertStringContainsString( 'cannot sign in', (string) $page );
+		$this->assert_refused_and_expired( $token, 'refused_auth', (string) $page );
+	}
+
+	public function test_a_code_post_from_another_origin_is_refused_and_claims_nothing(): void {
+		$this->mint();
+		$_SERVER['HTTP_ORIGIN'] = 'https://evil.example';
+		$page                   = $this->claim_code( 'muse@example.com', $this->code );
+		unset( $_SERVER['HTTP_ORIGIN'] );
+		$this->assertStringContainsString( $this->code_refusal(), (string) $page );
+		$this->assertSame( 1, $this->events( 'refused_origin' ) );
+		$this->assertNull( $this->link_rows()[0]['used_at'] );
 	}
 }

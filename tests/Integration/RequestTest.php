@@ -78,6 +78,25 @@ class RequestTest extends WP_UnitTestCase {
 		$this->assertSame( 2, Events::unapproved_total(), 'unknown and revoked each counted; approved and limited did not' );
 	}
 
+	public function test_the_answer_shows_the_code_form_and_the_request_form_offers_it(): void {
+		$answer = Request::page( true, 'Muse@Example.com"><b>' );
+		$this->assertStringContainsString( esc_html( Request::ANSWER ), $answer );
+		$this->assertLessThan( strpos( $answer, '<form' ), strpos( $answer, esc_html( Request::ANSWER ) ), 'the answer comes first' );
+		$this->assertStringContainsString( 'action=aiwm_agent_link"', $answer );
+		$this->assertStringContainsString( '<input type="hidden" name="email" value="Muse@Example.com&quot;&gt;&lt;b&gt;">', $answer, 'the address as typed, escaped' );
+		$this->assertSame( 1, preg_match( '#<label for="aiwm_agent_code">Code from the email</label><input type="text" name="code" id="aiwm_agent_code"[^>]* autocomplete="one-time-code"#', $answer ) );
+		$this->assertStringContainsString( 'value="Sign in"', $answer );
+
+		$form = Request::page( false );
+		$this->assertSame( 1, preg_match( '#<a href="([^"]+)">Have a code\? Type it</a>#', $form, $m ) );
+		$this->assertStringContainsString( 'action=aiwm_agent_link&#038;code=1', $m[1] );
+		$this->assertStringNotContainsString( 'name="code"', $form, 'control: the request form has no code field' );
+
+		$alone = Request::code_form( '', true );
+		$this->assertStringContainsString( '<input type="email" name="email"', $alone, 'on its own page the address is a field' );
+		$this->assertStringNotContainsString( 'type="hidden"', $alone );
+	}
+
 	public function test_a_non_string_input_gets_the_unknown_answer_and_no_error(): void {
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$page                      = static function ( $email ) {
@@ -88,7 +107,8 @@ class RequestTest extends WP_UnitTestCase {
 		};
 		$unknown = $page( 'nobody@example.com' );
 		$this->assertStringContainsString( esc_html( Request::ANSWER ), $unknown, 'control: the answer page' );
-		$this->assertSame( $unknown, $page( array( 'muse@example.com' ) ), 'an array gets the normal answer, not an error' );
+		// The code form carries the address back; an array carries none, so only that value differs.
+		$this->assertSame( str_replace( 'value="nobody@example.com"', 'value=""', $unknown ), $page( array( 'muse@example.com' ) ), 'an array gets the normal answer, not an error' );
 		unset( $_POST['email'] );
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$this->assertFalse( wp_next_scheduled( Request::SEND_EVENT, array( $this->agent_id ) ), 'an array for the approved address sends nothing' );
@@ -149,8 +169,9 @@ class RequestTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->mails );
 		$this->assertSame( 'muse@example.com', $this->mails[0]['to'] );
 		$this->assertStringNotContainsString( 'evil.test', $this->mails[0]['message'] );
-		$this->assertSame( 1, preg_match( '#(https?://\S+wp-login\.php\?\S+)#', $this->mails[0]['message'], $m ) );
-		$parts = wp_parse_url( $m[1] );
+		// The message is HTML: the link is the button's href, entities decoded.
+		$this->assertSame( 1, preg_match( '#href="(https?://[^"]+wp-login\.php\?[^"]+)"#', $this->mails[0]['message'], $m ) );
+		$parts = wp_parse_url( html_entity_decode( $m[1] ) );
 		$this->assertSame( wp_parse_url( site_url( 'wp-login.php', 'login' ), PHP_URL_HOST ), $parts['host'] );
 		parse_str( $parts['query'], $q );
 		$this->assertSame( 'aiwm_agent_link', $q['action'] );

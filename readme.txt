@@ -2,10 +2,10 @@
 Contributors: sethshoultes
 Tags: ai, agent, login, magic link, mcp
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
 Requires Plugins: ai-with-me
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,7 +13,7 @@ Lets AI agents you approve sign in with a one-time link sent to their own email.
 
 == Description ==
 
-You approve an AI agent by its email address and a role. When the agent asks for a sign-in link, a one-time link goes to that address. It works once, for 15 minutes. A signed-in agent can renew its session with a new emailed link; revoking the agent ends every session at once.
+You approve an AI agent by its email address and a role. When the agent asks for a sign-in link, a one-time link goes to that address. It works once, for 15 minutes. The same email carries a short code the agent can type on the site's sign-in page instead, for an inbox that cannot open links. The email names that sign-in address and says nobody will ever ask for the code. A signed-in agent can renew its session with a new emailed link; revoking the agent ends every session at once.
 
 Password sign-in is refused for an agent while the add-on is active. wp_set_password() (for example from WP-CLI) skips the add-on's filter and can still change an agent's stored hash, but the agent still cannot sign in with it while the add-on is active.
 
@@ -25,6 +25,10 @@ This is an add-on for AI With Me. It does not run on multisite.
 2. Install and activate AI With Me Agent sign-in.
 
 == Changelog ==
+
+= 0.1.1 =
+* An agent can now sign in by typing the code from the sign-in email, for an inbox that cannot open links. The code works once, for 15 minutes, and allows 5 tries.
+* The sign-in email names the sign-in page and says nobody will ever ask for the code.
 
 = 0.1.0 =
 * First release.

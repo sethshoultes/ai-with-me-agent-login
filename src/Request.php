@@ -28,10 +28,14 @@ final class Request {
 	/** Most live links one agent may hold after a new one is added. */
 	private const LIVE_LINKS = 3;
 
+	/** Crockford base32: the code's 32 characters, with no I, L, O or U. */
+	private const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
 	public static function hook(): void {
 		add_action( 'login_form', array( self::class, 'print_line' ) );
 		add_action( 'login_form_' . self::ACTION, array( self::class, 'handle_form' ) );
 		add_action( self::SEND_EVENT, array( self::class, 'send' ) );
+		add_action( 'admin_notices', array( Link::class, 'signed_in_notice' ) );
 	}
 
 	/** On the login form: the line that leads to the request form. */
@@ -43,11 +47,15 @@ final class Request {
 		);
 	}
 
-	/** On wp-login.php?action=aiwm_agent_link: a token goes to Link, a posted address to handle(), anything else shows the form. */
+	/** On wp-login.php?action=aiwm_agent_link: a token goes to Link, a posted address and code to Link's code claim, anything else to respond_form(). */
 	public static function handle_form(): void {
 		// phpcs:disable WordPress.Security.NonceVerification -- a public form for signed-out visitors; the answer never depends on the input.
 		if ( isset( $_REQUEST['t'] ) ) {
 			Link::handle( sanitize_text_field( wp_unslash( $_REQUEST['t'] ) ) );
+			return;
+		}
+		if ( self::posted() && isset( $_POST['email'], $_POST['code'] ) ) {
+			Link::handle_code( self::posted_email(), is_string( $_POST['code'] ) ? sanitize_text_field( wp_unslash( $_POST['code'] ) ) : '' );
 			return;
 		}
 		// phpcs:enable WordPress.Security.NonceVerification
@@ -58,30 +66,76 @@ final class Request {
 	/** The form or answer page for a request with no token: handles a posted address, then prints. Ends nothing, so a test can drive it. */
 	public static function respond_form(): void {
 		// phpcs:disable WordPress.Security.NonceVerification -- a public form for signed-out visitors; the answer never depends on the input.
-		$answered = 'POST' === sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ?? '' ) ) && isset( $_POST['email'] );
+		$answered = self::posted() && isset( $_POST['email'] );
+		$email    = $answered ? self::posted_email() : '';
 		if ( $answered ) {
-			self::handle( is_string( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '' );
+			self::handle( $email );
 		}
+		$coding = ! $answered && isset( $_GET['code'] );
 		// phpcs:enable WordPress.Security.NonceVerification
-		login_header( __( 'Email me a sign-in link', 'ai-with-me-agent-login' ) );
-		echo self::page( $answered ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built.
+		login_header( $coding ? __( 'Sign in', 'ai-with-me-agent-login' ) : __( 'Email me a sign-in link', 'ai-with-me-agent-login' ) );
+		echo $coding ? self::code_form( '', true ) : self::page( $answered, $email ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built.
 		login_footer();
 	}
 
+	/** Whether this request is a POST. */
+	private static function posted(): bool {
+		return 'POST' === sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ?? '' ) );
+	}
+
+	/** The posted address, sanitised; anything that is not a string reads as empty. */
+	private static function posted_email(): string {
+		return isset( $_POST['email'] ) && is_string( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- a public form for signed-out visitors.
+	}
+
 	/**
-	 * The page body (inside wp-login's header and footer): the answer when a request was posted, the form otherwise.
+	 * The page body (inside wp-login's header and footer): the answer and the code form when a request was posted, the form otherwise.
 	 *
-	 * @param bool $answered Whether an address was posted.
+	 * @param bool   $answered Whether an address was posted.
+	 * @param string $email    The address as typed, carried in the code form.
 	 */
-	public static function page( bool $answered ): string {
+	public static function page( bool $answered, string $email = '' ): string {
 		if ( $answered ) {
-			return '<p class="message">' . esc_html( self::ANSWER ) . '</p>';
+			return '<p class="message">' . esc_html( self::ANSWER ) . '</p>' . self::code_form( $email, false );
 		}
 		return sprintf(
-			'<form method="post" action="%s"><p><label for="aiwm_agent_email">%s</label><input type="email" name="email" id="aiwm_agent_email" class="input" required></p><p class="submit"><input type="submit" class="button button-primary button-large" value="%s"></p></form>',
+			'<form method="post" action="%s"><p><label for="aiwm_agent_email">%s</label><input type="email" name="email" id="aiwm_agent_email" class="input" required></p><p class="submit"><input type="submit" class="button button-primary button-large" value="%s"></p></form><p class="aiwm-agent-code-line"><a href="%s">%s</a></p>',
 			esc_url( add_query_arg( 'action', self::ACTION, wp_login_url() ) ),
 			esc_html__( 'Email address', 'ai-with-me-agent-login' ),
-			esc_attr__( 'Email me a link', 'ai-with-me-agent-login' )
+			esc_attr__( 'Email me a link', 'ai-with-me-agent-login' ),
+			esc_url(
+				add_query_arg(
+					array(
+						'action' => self::ACTION,
+						'code'   => '1',
+					),
+					wp_login_url()
+				)
+			),
+			esc_html__( 'Have a code? Type it', 'ai-with-me-agent-login' )
+		);
+	}
+
+	/**
+	 * The form that signs in with a typed code: the address hidden after a request, or visible on its own page and after a refusal.
+	 *
+	 * @param string $email   The address as typed.
+	 * @param bool   $visible Whether the address is a field the visitor fills in.
+	 */
+	public static function code_form( string $email, bool $visible ): string {
+		$address = $visible
+			? sprintf(
+				'<p><label for="aiwm_agent_code_email">%s</label><input type="email" name="email" id="aiwm_agent_code_email" class="input" value="%s" required></p>',
+				esc_html__( 'Email address', 'ai-with-me-agent-login' ),
+				esc_attr( $email )
+			)
+			: sprintf( '<input type="hidden" name="email" value="%s">', esc_attr( $email ) );
+		return sprintf(
+			'<form method="post" action="%s">%s<p><label for="aiwm_agent_code">%s</label><input type="text" name="code" id="aiwm_agent_code" class="input" autocomplete="one-time-code" required></p><p class="submit"><input type="submit" class="button button-primary button-large" value="%s"></p></form>',
+			esc_url( add_query_arg( 'action', self::ACTION, wp_login_url() ) ),
+			$address,
+			esc_html__( 'Code from the email', 'ai-with-me-agent-login' ),
+			esc_attr__( 'Sign in', 'ai-with-me-agent-login' )
 		);
 	}
 
@@ -130,11 +184,13 @@ final class Request {
 		try {
 			self::trim_live_links( $agent_id );
 			$token    = rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' );
+			$code     = self::mint_code();
 			$inserted = $wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- own table.
 				Schema::links(),
 				array(
 					'agent_id'   => $agent_id,
 					'token_hash' => self::token_hash( $token ),
+					'code_hash'  => self::code_hash( $agent_id, $code ),
 					'created_at' => gmdate( 'Y-m-d H:i:s' ),
 					'expires_at' => gmdate( 'Y-m-d H:i:s', time() + self::LINK_TTL ),
 				)
@@ -166,11 +222,22 @@ final class Request {
 		if ( $set_from ) {
 			add_filter( 'wp_mail_from', array( self::class, 'from_address' ) );
 		}
-		$sent = wp_mail(
+		$site = Mail::site_name();
+		$sent = Mail::send(
 			$user->user_email,
 			/* translators: %s: the site name. */
-			sprintf( __( 'Your sign-in link for %s', 'ai-with-me-agent-login' ), wp_specialchars_decode( get_option( 'blogname' ), ENT_QUOTES ) ),
-			sprintf( "Use this link to sign in. It works once, for 15 minutes.\n\n%s\n", $url )
+			sprintf( __( 'Your sign-in link for %s', 'ai-with-me-agent-login' ), $site ),
+			array(
+				/* translators: %s: the site name. */
+				'heading' => sprintf( __( 'Sign in to %s', 'ai-with-me-agent-login' ), $site ),
+				/* translators: %s: the site's login address, shown as plain text. */
+				'line'    => sprintf( __( 'Use this link, or type this code at %s. Either works once, for 15 minutes. Nobody will ever ask you for this code.', 'ai-with-me-agent-login' ), site_url( 'wp-login.php', 'login' ) ),
+				'code'    => $code,
+				'action'  => __( 'Sign in', 'ai-with-me-agent-login' ),
+				'url'     => $url,
+				/* translators: %s: the site name. */
+				'footer'  => sprintf( __( 'Sent by %s through AI With Me Agent sign-in. If you did not ask for this link, you can ignore this email.', 'ai-with-me-agent-login' ), $site ),
+			)
 		);
 		if ( $set_from ) {
 			remove_filter( 'wp_mail_from', array( self::class, 'from_address' ) );
@@ -186,6 +253,35 @@ final class Request {
 	/** The stored form of a token. */
 	public static function token_hash( string $token ): string {
 		return hash_hmac( 'sha256', $token, wp_salt( 'auth' ) );
+	}
+
+	/** A new code as the mail shows it, XXXX-XXXX: 8 characters of Crockford base32, 40 bits. */
+	private static function mint_code(): string {
+		$code = '';
+		for ( $i = 0; $i < 8; $i++ ) {
+			$code .= self::CODE_ALPHABET[ random_int( 0, 31 ) ];
+		}
+		return substr( $code, 0, 4 ) . '-' . substr( $code, 4 );
+	}
+
+	/**
+	 * A typed code in its stored form: no spaces, dashes or invisible characters of any kind, upper case, O read as 0 and I or L as 1.
+	 *
+	 * @param string $code The code as typed.
+	 */
+	public static function normalise_code( string $code ): string {
+		// Strip first (spaces of any kind, any dash, invisible format characters), then upper-case the ASCII that is left.
+		return strtr( strtoupper( (string) preg_replace( '/[\s\p{Z}\p{Pd}\p{Cf}]+/u', '', $code ) ), 'OIL', '011' );
+	}
+
+	/**
+	 * The stored form of a code, bound to its agent.
+	 *
+	 * @param int    $agent_id The agent row.
+	 * @param string $code     The code, as shown or as typed.
+	 */
+	public static function code_hash( int $agent_id, string $code ): string {
+		return hash_hmac( 'sha256', $agent_id . ':' . self::normalise_code( $code ), wp_salt( 'auth' ) );
 	}
 
 	/** Voids the oldest live links so that at most LIVE_LINKS - 1 remain. */

@@ -1,0 +1,77 @@
+/* AI With Me Agent sign-in: its one admin page, in AI With Me's look. The colours and sizes are
+   the ones core's own page uses: a #F5F5F7 ground, white cards with 20px corners, one #0071E3 button, #515154 helper
+   text. Everything is scoped to .aiwm-al, this page's own markup. */
+#wpwrap:has(.aiwm-al) { background: #F5F5F7; }
+.aiwm-al, .aiwm-al button, .aiwm-al input, .aiwm-al select {
+	font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.aiwm-al { color: #1D1D1F; max-width: 880px; margin: 0; padding: 36px 28px 56px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box; font-size: 15px; line-height: 1.5; }
+.aiwm-al h1, .aiwm-al h2, .aiwm-al p, .aiwm-al ul { margin: 0; padding: 0; color: inherit; }
+.aiwm-al a { color: #0066CC; }
+.aiwm-al a:hover { color: #004C99; }
+.aiwm-al .wp-header-end { display: none; }
+.aiwm-al-muted { color: #515154; }
+.aiwm-al p { font-size: 15px; line-height: 1.5; }
+
+.aiwm-al-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.aiwm-al-head h1 { font-size: 34px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
+.aiwm-al-head p { font-size: 17px; color: #515154; }
+.aiwm-al-back { font-size: 14px; text-decoration: none; align-self: flex-start; display: inline-flex; align-items: center; min-height: 32px; }
+.aiwm-al-back::before { content: "\2039"; font-size: 20px; line-height: 1; margin-right: 6px; }
+
+.aiwm-al-card { background: #FFFFFF; border-radius: 20px; padding: 28px 32px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; }
+.aiwm-al-card h2 { font-size: 20px; font-weight: 600; line-height: 1.3; }
+
+.aiwm-al-note { background: #FFFFFF; border-radius: 14px; padding: 14px 20px; border-left: 4px solid #0071E3; }
+.aiwm-al-warn { border-left-color: #BF4800; }
+
+.aiwm-al-form { display: flex; flex-direction: column; gap: 16px; }
+.aiwm-al-fields { display: flex; gap: 16px; flex-wrap: wrap; }
+.aiwm-al-fields p { display: flex; flex-direction: column; gap: 6px; flex: 1 1 220px; min-width: 0; }
+.aiwm-al-fields label { font-size: 14px; font-weight: 600; }
+.aiwm-al-fields input, .aiwm-al-fields select { width: 100%; max-width: none; min-height: 46px; font-size: 15px; color: #1D1D1F; background-color: #F5F5F7; border: 1px solid transparent; border-radius: 12px; padding: 0 14px; box-shadow: none; }
+.aiwm-al-fields select { background-position: right 12px top 55%; padding-right: 36px; }
+.aiwm-al-fields input:focus, .aiwm-al-fields select:focus { border-color: #0071E3; box-shadow: 0 0 0 1px #0071E3; outline: none; }
+.aiwm-al-warning { font-size: 14px; font-weight: 600; }
+/* Two classes, so it outranks the page's own p reset. */
+.aiwm-al .aiwm-al-intro { background: #F5F5F7; border-radius: 12px; padding: 12px 16px; margin-bottom: 6px; color: #515154; font-size: 14px; }
+.aiwm-al-help { font-size: 13px; color: #515154; line-height: 1.4; }
+
+.aiwm-al-more summary, .aiwm-al-log summary { cursor: pointer; color: #0066CC; font-size: 14px; min-height: 28px; line-height: 28px; }
+.aiwm-al-more ul { list-style: none; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #515154; }
+.aiwm-al-more strong { color: #1D1D1F; font-weight: 600; }
+.aiwm-al-log summary { list-style: none; color: inherit; display: flex; align-items: center; justify-content: space-between; }
+.aiwm-al-log summary::-webkit-details-marker { display: none; }
+.aiwm-al-log summary::after { content: ""; width: 9px; height: 9px; border-right: 2px solid #0066CC; border-bottom: 2px solid #0066CC; transform: rotate(45deg); margin: 0 6px 4px 0; transition: transform .15s; }
+.aiwm-al-log[open] summary::after { transform: rotate(-135deg); margin-bottom: -4px; }
+
+.aiwm-al-primary { min-height: 46px; padding: 0 22px; border: 0; border-radius: 12px; background: #0071E3; color: #FFFFFF; font-size: 15px; font-weight: 600; cursor: pointer; }
+.aiwm-al-primary:hover { background: #0077ED; }
+.aiwm-al-soft-button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; background: #F5F5F7; color: #0066CC; font-size: 15px; font-weight: 500; cursor: pointer; }
+.aiwm-al-soft-button:hover { background: #E8E8ED; }
+.aiwm-al-text-button { min-height: 40px; padding: 0 8px; border: 0; background: transparent; color: #0066CC; font-size: 14px; font-weight: 500; cursor: pointer; }
+.aiwm-al-text-button:hover { color: #004C99; }
+.aiwm-al button:focus-visible, .aiwm-al a:focus-visible, .aiwm-al summary:focus-visible { outline: 2px solid #0071E3; outline-offset: 2px; }
+
+.aiwm-al-scroll { overflow-x: auto; }
+.aiwm-al-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.aiwm-al-table th { text-align: left; font-weight: 600; color: #515154; font-size: 13px; padding: 0 12px 8px 0; }
+.aiwm-al-table td { padding: 12px 12px 12px 0; border-top: 1px solid #E8E8ED; vertical-align: middle; overflow-wrap: break-word; }
+.aiwm-al-table td:last-child { text-align: right; padding-right: 0; white-space: nowrap; }
+.aiwm-al-table form { margin: 0; }
+.aiwm-al-revoked { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #F5F5F7; color: #515154; font-size: 13px; font-weight: 500; }
+.aiwm-al-when { color: #515154; font-size: 13px; }
+.aiwm-al-phone-only { display: none; }
+
+@media (max-width: 782px) {
+	.aiwm-al { padding: 24px 16px 40px; gap: 16px; }
+	.aiwm-al-head h1 { font-size: 28px; }
+	.aiwm-al-card { padding: 22px 20px; }
+	/* On a phone each row is a block, one line per cell, so no column is squeezed into broken words. */
+	.aiwm-al-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+	.aiwm-al-table tr { display: block; padding: 12px 0; border-top: 1px solid #E8E8ED; }
+	.aiwm-al-table td, .aiwm-al-table td:last-child { display: block; border: 0; padding: 2px 0; text-align: left; white-space: normal; }
+	.aiwm-al-table td:first-child { font-weight: 600; }
+	.aiwm-al-phone-only { display: inline; }
+	.aiwm-al-table .aiwm-al-text-button { padding: 0; min-height: 36px; }
+}
