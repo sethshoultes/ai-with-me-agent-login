@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
 Requires Plugins: ai-with-me
-Stable tag: 0.1.1
+Stable tag: 0.1.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,10 @@ This is an add-on for AI With Me. It does not run on multisite.
 2. Install and activate AI With Me Agent sign-in.
 
 == Changelog ==
+
+= 0.1.2 =
+* With AI With Me 0.4.17 or later, an AI app an approved agent connects can never be given control of AI With Me's own settings, even when the agent's role is Administrator. On update, every agent's existing AI app connections are ended once, so each reconnects under this rule.
+* If ending those connections fails when the add-on is switched back on, agents stay without their role, and the add-on tries again on each page load until those connections are ended, instead of giving roles back beside a connection that is still live.
 
 = 0.1.1 =
 * An agent can now sign in by typing the code from the sign-in email, for an inbox that cannot open links. The code works once, for 15 minutes, and allows 5 tries.
