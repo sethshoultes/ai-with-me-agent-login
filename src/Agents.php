@@ -20,7 +20,7 @@ final class Agents {
 	/** The user meta that marks an agent user and holds its row id. */
 	public const META = 'aiwm_agent_login';
 
-	/** Set once every agent user's connections were reset under the outside mark (#97), so the upgrade reset runs once. */
+	/** Set once every agent user's connections were reset under the outside mark, so the upgrade reset runs once. */
 	public const RESET_OPTION = 'aiwm_agent_login_connections_reset';
 
 	/** Set while activation's connection reset failed, so roles stay off and the next load with core tries the restore again. */
@@ -45,7 +45,7 @@ final class Agents {
 
 	/**
 	 * On core's aiwm_grant_outside: a grant made by any user carrying the agent meta, revoked or not, is outside, so it can
-	 * never get settings_on (#97). It fails closed: an agent user is never inside, whatever its row says.
+	 * never get settings_on. It fails closed: an agent user is never inside, whatever its row says.
 	 *
 	 * @param mixed $outside What the filter holds so far.
 	 * @param mixed $user_id The user making the grant.
@@ -80,7 +80,7 @@ final class Agents {
 	}
 
 	/**
-	 * Whether core stores the outside mark: its grants table has the outside column (#97). The table, not core's
+	 * Whether core stores the outside mark: its grants table has the outside column. The table, not core's
 	 * Schema::VERSION, since core's code can run a load ahead of its own upgrade.
 	 */
 	public static function core_marks(): bool {
@@ -91,6 +91,11 @@ final class Agents {
 		return null !== $col;
 	}
 
+	/** Why no agent is approved on a core that does not store the outside mark; the page shows it too. */
+	public static function core_too_old(): string {
+		return __( "Update AI With Me to 0.4.17 or later before approving an agent. Older versions can't keep an agent's AI apps away from your settings.", 'ai-with-me-agent-login' );
+	}
+
 	/** The keyed hash of an address, as the rows store it. */
 	public static function email_hash( string $email ): string {
 		return hash_hmac( 'sha256', strtolower( trim( $email ) ), wp_salt( 'auth' ) );
@@ -98,6 +103,7 @@ final class Agents {
 
 	/**
 	 * Approves an agent: creates its user, or re-approves a revoked row that passes all six conditions.
+	 * Neither happens on a core that does not store the outside mark.
 	 *
 	 * @param string $email    The agent's address.
 	 * @param string $role     A role the approver may grant.
@@ -112,6 +118,9 @@ final class Agents {
 		$allowed = self::approver_may_grant( $approver, $role );
 		if ( is_wp_error( $allowed ) ) {
 			return $allowed;
+		}
+		if ( ! self::core_marks() ) {
+			return new WP_Error( 'aiwm_agent_core_too_old', self::core_too_old() );
 		}
 		$row  = self::revoked_row_for( self::email_hash( $email ) );
 		$user = null !== $row ? self::reapprovable_user( $row ) : null;
@@ -190,7 +199,7 @@ final class Agents {
 
 	/**
 	 * On activation: ends the sessions and AI connections of every agent user, then gives each live row its role back. A
-	 * grant made while the add-on was off carried no mark, so it is gone before the role and the mark come back (#97).
+	 * grant made while the add-on was off carried no mark, so it is gone before the role and the mark come back.
 	 * A user the row no longer describes is revoked and left without a role; a user the owner gave a role while the add-on was off keeps it, and the row learns it.
 	 * If core is loaded and a revoke fails, no role comes back: the restore is marked pending and the next load tries again.
 	 */

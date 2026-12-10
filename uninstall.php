@@ -15,7 +15,7 @@ require_once __DIR__ . '/src/Agents.php';
 require_once __DIR__ . '/src/MailCheck.php';
 require_once __DIR__ . '/src/Request.php';
 
-\AIWithMeAgentLogin\Agents::reset_connections(); // before the meta that finds these users is deleted below (#97).
+\AIWithMeAgentLogin\Agents::reset_connections(); // before the meta that finds these users is deleted below.
 \AIWithMeAgentLogin\Agents::strip_all();
 \AIWithMeAgentLogin\Agents::scramble_passwords(); // before the meta that finds these users is deleted below.
 \AIWithMeAgentLogin\Schema::drop();

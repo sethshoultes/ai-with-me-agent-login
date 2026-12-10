@@ -277,4 +277,25 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertFileExists( dirname( __DIR__, 2 ) . '/assets/admin.css', 'the file ships with the plugin' );
 		wp_dequeue_style( 'aiwm-agent-login' );
 	}
+
+	public function test_a_core_that_stores_no_outside_mark_gets_a_warning_and_a_disabled_approve(): void {
+		$gone = Agents::approve( 'muse@example.com', 'author', $this->admin );
+		$warn = '<div class="aiwm-al-note aiwm-al-warn"><p>' . esc_html( "Update AI With Me to 0.4.17 or later before approving an agent. Older versions can't keep an agent's AI apps away from your settings." ) . '</p></div>';
+		$page = Admin::page();
+		$this->assertStringNotContainsString( $warn, $page, 'control: this core stores the mark' );
+		$this->assertStringContainsString( '<button type="submit" class="aiwm-al-primary">Approve</button>', $page );
+
+		// An older core: its grants table has no outside column.
+		$old = static fn( $q ) => preg_match( '/^SHOW COLUMNS FROM .*aiwm_grants.* LIKE .outside./', $q ) ? 'SELECT 1 FROM DUAL WHERE 1 = 0' : $q;
+		add_filter( 'query', $old );
+		$page = Admin::page();
+		$this->assertStringContainsString( '<hr class="wp-header-end">' . $warn, $page, 'the warning is at the top' );
+		$this->assertStringContainsString( '<button type="submit" class="aiwm-al-primary" disabled>Approve</button>', $page );
+		$this->assertStringContainsString( 'muse@example.com', $page, 'existing agents are still listed' );
+		$_POST['agent_id'] = $gone;
+		$this->nonce( Admin::REVOKE );
+		Admin::revoke();
+		remove_filter( 'query', $old );
+		$this->assertNotNull( Agents::row( (int) $gone )['revoked_at'], 'and can still be revoked' );
+	}
 }

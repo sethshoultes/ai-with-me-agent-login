@@ -612,4 +612,27 @@ class LinkTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $this->events( 'refused_origin' ) );
 		$this->assertNull( $this->link_rows()[0]['used_at'] );
 	}
+
+	public function test_a_core_that_stores_no_outside_mark_signs_nobody_in_by_link_or_code(): void {
+		$routes = array(
+			'link' => fn( string $token ) => $this->post( $token ),
+			'code' => fn( string $token ) => $this->claim_code( 'muse@example.com', $this->code ),
+		);
+		// An older core: its grants table has no outside column.
+		$old = static fn( $q ) => preg_match( '/^SHOW COLUMNS FROM .*aiwm_grants.* LIKE .outside./', $q ) ? 'SELECT 1 FROM DUAL WHERE 1 = 0' : $q;
+		foreach ( $routes as $route => $claim ) {
+			$this->tear_down_state();
+			$token = $this->mint();
+			add_filter( 'query', $old );
+			$page = (string) $claim( $token );
+			remove_filter( 'query', $old );
+			$this->assertStringContainsString( esc_html( 'This account cannot sign in right now.' ), $page, $route );
+			$this->assert_refused_and_expired( $token, 'refused_core', $page );
+			$this->assertSame( 0, $this->signed_in_user(), $route );
+		}
+		// Control: with core storing the mark, the same link signs in.
+		$this->tear_down_state();
+		$this->assertNull( $this->post( $this->mint() ) );
+		$this->assertSame( $this->user_id, $this->signed_in_user() );
+	}
 }

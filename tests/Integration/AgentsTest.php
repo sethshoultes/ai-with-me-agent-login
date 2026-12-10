@@ -649,4 +649,30 @@ class AgentsTest extends WP_UnitTestCase {
 		$this->assertFalse( get_option( Agents::RESTORE_PENDING_OPTION ) );
 		$this->assertSame( 0, $this->events( 'reset_failed' ) );
 	}
+
+	public function test_a_core_that_stores_no_outside_mark_approves_and_reapproves_nobody(): void {
+		list( $id, $uid ) = $this->revoked( 'gone@example.com' );
+		$users_before     = count_users()['total_users'];
+		// An older core: its grants table has no outside column.
+		$old = static fn( $q ) => preg_match( '/^SHOW COLUMNS FROM .*aiwm_grants.* LIKE .outside./', $q ) ? 'SELECT 1 FROM DUAL WHERE 1 = 0' : $q;
+		add_filter( 'query', $old );
+		$this->assertFalse( Agents::core_marks() );
+		foreach ( array( 'a new agent' => 'muse@example.com', 'a revoked agent' => 'gone@example.com' ) as $label => $email ) {
+			$result = Agents::approve( $email, 'author', $this->admin );
+			$this->assertWPError( $result, $label );
+			$this->assertSame( 'aiwm_agent_core_too_old', $result->get_error_code(), $label );
+			$this->assertSame( "Update AI With Me to 0.4.17 or later before approving an agent. Older versions can't keep an agent's AI apps away from your settings.", $result->get_error_message(), $label );
+		}
+		remove_filter( 'query', $old );
+		$this->assertFalse( email_exists( 'muse@example.com' ), 'no user was made' );
+		$this->assertSame( $users_before, count_users()['total_users'] );
+		$this->assertSame( 1, $this->count_rows() );
+		$this->assertNotNull( $this->row( $id )['revoked_at'], 'the revoked row stays revoked' );
+		$this->assertSame( array(), get_userdata( $uid )->roles );
+		$this->assertSame( 0, $this->events( 'reapproved' ) );
+
+		// Control: once core stores the mark, both go through.
+		$this->assertSame( $id, Agents::approve( 'gone@example.com', 'author', $this->admin ) );
+		$this->approve();
+	}
 }

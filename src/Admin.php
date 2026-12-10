@@ -132,7 +132,7 @@ final class Admin {
 		return '<div class="wrap aiwm-al"><header class="aiwm-al-head">' . $back . '<h1>' . esc_html__( 'Agent sign-in', 'ai-with-me-agent-login' ) . '</h1>'
 			. '<p>' . esc_html__( 'Let an AI agent you approve sign in to this site with a one-time link sent to its own inbox.', 'ai-with-me-agent-login' ) . '</p></header>'
 			. '<hr class="wp-header-end">'
-			. self::notice() . self::warnings() . self::approve_form() . self::agents_table()
+			. self::core_warning() . self::notice() . self::warnings() . self::approve_form() . self::agents_table()
 			. MailCheck::card() . self::events_list() . '</div>';
 	}
 
@@ -201,6 +201,11 @@ final class Admin {
 		return '<div class="aiwm-al-note" role="status"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
+	/** On a core that does not store the outside mark, why no agent can be approved. */
+	private static function core_warning(): string {
+		return Agents::core_marks() ? '' : '<div class="aiwm-al-note aiwm-al-warn"><p>' . esc_html( Agents::core_too_old() ) . '</p></div>';
+	}
+
 	/** The proxy and two-factor warnings that apply. */
 	private static function warnings(): string {
 		$out = '';
@@ -235,7 +240,7 @@ final class Admin {
 			$connect
 		);
 		return sprintf(
-			'<section class="aiwm-al-card"><p class="aiwm-al-intro">%s</p><h2>%s</h2><p class="aiwm-al-muted">%s</p><form method="post" action="%s" class="aiwm-al-form">%s<input type="hidden" name="action" value="%s"><div class="aiwm-al-fields"><p><label for="aiwm_agent_email">%s</label><input type="email" name="email" id="aiwm_agent_email" aria-describedby="aiwm_agent_email_help" required><span class="aiwm-al-help" id="aiwm_agent_email_help">%s</span></p><p><label for="aiwm_agent_role">%s</label><select name="role" id="aiwm_agent_role">%s</select></p></div><details class="aiwm-al-more"><summary>%s</summary><ul>%s</ul></details><p class="aiwm-al-warning">%s</p><p><button type="submit" class="aiwm-al-primary">%s</button></p></form></section>',
+			'<section class="aiwm-al-card"><p class="aiwm-al-intro">%s</p><h2>%s</h2><p class="aiwm-al-muted">%s</p><form method="post" action="%s" class="aiwm-al-form">%s<input type="hidden" name="action" value="%s"><div class="aiwm-al-fields"><p><label for="aiwm_agent_email">%s</label><input type="email" name="email" id="aiwm_agent_email" aria-describedby="aiwm_agent_email_help" required><span class="aiwm-al-help" id="aiwm_agent_email_help">%s</span></p><p><label for="aiwm_agent_role">%s</label><select name="role" id="aiwm_agent_role">%s</select></p></div><details class="aiwm-al-more"><summary>%s</summary><ul>%s</ul></details><p class="aiwm-al-warning">%s</p><p><button type="submit" class="aiwm-al-primary"%s>%s</button></p></form></section>',
 			$intro, // Escaped above; the link is built from escaped parts.
 			esc_html__( 'Approve an agent', 'ai-with-me-agent-login' ),
 			esc_html__( 'The agent gets its own user, with the role you pick, and asks for a link on the login page.', 'ai-with-me-agent-login' ),
@@ -249,6 +254,7 @@ final class Admin {
 			esc_html__( 'What each role can do', 'ai-with-me-agent-login' ),
 			$means, // Built above from escaped parts.
 			esc_html__( 'Anyone who can read this inbox can sign in with this role.', 'ai-with-me-agent-login' ),
+			Agents::core_marks() ? '' : ' disabled', // An older core: approve() refuses, so the button says so first.
 			esc_html__( 'Approve', 'ai-with-me-agent-login' )
 		);
 	}
