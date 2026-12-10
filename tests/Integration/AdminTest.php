@@ -47,9 +47,9 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( admin_url( 'admin.php?page=' . Admin::SLUG ), Admin::url_for( true ) );
 		$this->assertSame( 'options-general.php', Admin::parent_for( false ) );
 		$this->assertSame( admin_url( 'options-general.php?page=' . Admin::SLUG ), Admin::url_for( false ) );
-		// The core this suite loads has no menu of its own, so the page stays under Settings, as before.
-		$this->assertFalse( Admin::core_menu() );
-		$this->assertSame( Admin::url_for( false ), Admin::url() );
+		// The core this suite loads (0.4.17) has its own menu, so the page goes under it.
+		$this->assertTrue( Admin::core_menu() );
+		$this->assertSame( Admin::url_for( true ), Admin::url() );
 	}
 
 	public function test_should_redirect_only_the_old_settings_address_and_only_with_core_menu(): void {
@@ -65,16 +65,10 @@ class AdminTest extends WP_UnitTestCase {
 		global $pagenow;
 		$pagenow      = 'options-general.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride
 		$_GET['page'] = Admin::SLUG;
-		$redirected   = null;
-		$catch        = static function ( $location ) use ( &$redirected ) {
-			$redirected = $location;
-			return false;
-		};
-		add_filter( 'wp_redirect', $catch );
-		Admin::redirect_old();
-		remove_filter( 'wp_redirect', $catch );
+		$this->assertSame( Admin::url_for( true ), Admin::redirect_target(), 'with core menu, the old Settings address goes under it' );
+		$_GET['page'] = 'other-page';
+		$this->assertNull( Admin::redirect_target(), 'another page never redirects' );
 		unset( $_GET['page'] );
-		$this->assertNull( $redirected, 'with no core menu, Settings is still the page, so nothing redirects' );
 	}
 
 	public function test_page_needs_manage_options(): void {
@@ -249,7 +243,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<details class="aiwm-al-more"><summary>What each role can do</summary>', $page );
 		$this->assertStringNotContainsString( 'widefat', $page );
 		$this->assertStringNotContainsString( 'class="button', $page, "no WordPress button styles left" );
-		$this->assertStringNotContainsString( 'aiwm-al-back', $page, 'no link back to a core menu this core does not have' );
+		$this->assertStringContainsString( '<a class="aiwm-al-back" href="' . esc_url( admin_url( 'admin.php?page=ai-with-me#more' ) ) . '">AI With Me</a>', $page, 'a link back to core menu, which this core has' );
 	}
 
 	public function test_a_revoked_agent_has_its_label_and_each_approval_line_says_who_approved(): void {
@@ -263,14 +257,13 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_the_form_says_whose_address_it_is_and_that_most_apps_need_none(): void {
 		$page = Admin::page();
 		$card = substr( $page, strpos( $page, '<section class="aiwm-al-card"><p class="aiwm-al-intro">' ) );
-		$this->assertStringStartsWith( '<section class="aiwm-al-card"><p class="aiwm-al-intro">Most AI apps don&#039;t need this: connect them under Connect an AI app. This is only for an AI that opens your site in its own browser.</p><h2>Approve an agent</h2>', $card, 'the line comes first in the card' );
+		$this->assertStringStartsWith( '<section class="aiwm-al-card"><p class="aiwm-al-intro">Most AI apps don&#039;t need this: connect them under <a href="' . esc_url( admin_url( 'admin.php?page=ai-with-me#connect' ) ) . '">Connect an AI app</a>. This is only for an AI that opens your site in its own browser.</p><h2>Approve an agent</h2>', $card, 'the line comes first in the card' );
 		$this->assertStringContainsString( '<label for="aiwm_agent_email">The agent&#039;s own email address</label>', $page );
 		$this->assertStringContainsString( 'aria-describedby="aiwm_agent_email_help"', $page );
 		$this->assertStringContainsString( '<span class="aiwm-al-help" id="aiwm_agent_email_help">An inbox the AI itself reads, not yours. The sign-in link goes there.</span>', $page );
 		$this->assertStringContainsString( 'Anyone who can read this inbox can sign in with this role.', $page );
-		// The core this suite loads has no AI With Me page, so there is no #connect to link to.
-		$this->assertFalse( Admin::core_menu() );
-		$this->assertStringNotContainsString( '#connect', $page );
+		// The core this suite loads has its AI With Me page, so the line links to its #connect.
+		$this->assertTrue( Admin::core_menu() );
 	}
 
 	public function test_the_stylesheet_loads_on_this_page_only(): void {

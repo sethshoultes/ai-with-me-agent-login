@@ -80,12 +80,18 @@ final class Admin {
 
 	/** On admin_page_access_denied: a saved Settings link to this page goes to its place under AI With Me. */
 	public static function redirect_old(): void {
-		global $pagenow;
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- compared with a fixed slug, nothing is done with it.
-		if ( self::should_redirect( self::core_menu(), (string) $pagenow, $_GET['page'] ?? null ) ) {
-			wp_safe_redirect( self::url() );
+		$target = self::redirect_target();
+		if ( null !== $target ) {
+			wp_safe_redirect( $target );
 			exit;
 		}
+	}
+
+	/** Where this request goes when it is this page's old Settings address with core's menu now its home, else null. */
+	public static function redirect_target(): ?string {
+		global $pagenow;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- compared with a fixed slug, nothing is done with it.
+		return self::should_redirect( self::core_menu(), (string) $pagenow, $_GET['page'] ?? null ) ? self::url() : null;
 	}
 
 	/** Whether a request for $page on $pagenow is this page's old Settings address, with core's menu now its home. */

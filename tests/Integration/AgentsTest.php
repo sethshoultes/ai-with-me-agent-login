@@ -117,11 +117,40 @@ class AgentsTest extends WP_UnitTestCase {
 	}
 
 	/** A revoked agent ready to be re-approved. */
-	private function revoked(): array {
-		$id  = $this->approve();
+	private function revoked( string $email = 'muse@example.com' ): array {
+		$id  = $this->approve( $email );
 		$uid = (int) $this->row( $id )['user_id'];
 		$this->assertTrue( Agents::revoke( $id, $this->admin ) );
 		return array( $id, $uid );
+	}
+
+	/** A fresh client's id. */
+	private function client_id(): string {
+		$client = \AIWithMe\OAuth\Clients::register(
+			array(
+				'redirect_uris' => array( 'http://127.0.0.1:8123/cb' ),
+				'client_name'   => 'Test app',
+			)
+		);
+		$this->assertIsArray( $client, is_wp_error( $client ) ? $client->get_error_message() : '' );
+		return $client['client_id'];
+	}
+
+	/** A grant for a user through a fresh client, at a ceiling it may pick ('drafts' suits any user, a role-less one included). */
+	private function grant_for( int $uid, string $role = 'drafts' ): int {
+		$grant = \AIWithMe\OAuth\Tokens::create_grant( $this->client_id(), $uid, array(), $role );
+		$this->assertGreaterThan( 0, $grant );
+		return $grant;
+	}
+
+	private function outside( int $grant ): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT outside FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $grant ) );
+	}
+
+	private function grant_revoked( int $grant ): bool {
+		global $wpdb;
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $grant ) );
 	}
 
 	public function test_reapprove_needs_each_of_the_six_conditions(): void {
@@ -260,15 +289,7 @@ class AgentsTest extends WP_UnitTestCase {
 				'expires_at' => gmdate( 'Y-m-d H:i:s', time() + 900 ),
 			)
 		);
-		$client = \AIWithMe\OAuth\Clients::register(
-			array(
-				'redirect_uris' => array( 'http://127.0.0.1:8123/cb' ),
-				'client_name'   => 'Test app',
-			)
-		);
-		$this->assertIsArray( $client, is_wp_error( $client ) ? $client->get_error_message() : '' );
-		$grant = \AIWithMe\OAuth\Tokens::create_grant( $client['client_id'], $uid, array() );
-		$this->assertGreaterThan( 0, $grant );
+		$grant = $this->grant_for( $uid, 'author' );
 
 		$this->assertTrue( Agents::revoke( $id, $this->admin ) );
 
@@ -278,7 +299,7 @@ class AgentsTest extends WP_UnitTestCase {
 		$this->assertSame( array(), WP_Session_Tokens::get_instance( $uid )->get_all() );
 		$this->assertNull( $wpdb->get_var( 'SELECT used_at FROM ' . Schema::links() . ' WHERE agent_id = ' . (int) $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 		$this->assertLessThanOrEqual( gmdate( 'Y-m-d H:i:s' ), $wpdb->get_var( 'SELECT expires_at FROM ' . Schema::links() . ' WHERE agent_id = ' . (int) $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
-		$this->assertNotNull( $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . \AIWithMe\Plugin::PREFIX . 'grants', $grant ) ) );
+		$this->assertTrue( $this->grant_revoked( $grant ) );
 		$this->assertSame( array(), get_userdata( $uid )->roles );
 		$this->assertSame( 1, $this->events( 'revoked' ) );
 		$this->assertInstanceOf( WP_Error::class, Agents::revoke( $id, $this->admin ), 'a second revoke does nothing' );
@@ -487,5 +508,145 @@ class AgentsTest extends WP_UnitTestCase {
 		$blob = wp_json_encode( Events::recent() );
 		$this->assertStringNotContainsString( 'muse@example.com', $blob );
 		$this->assertStringNotContainsString( Agents::email_hash( 'muse@example.com' ), $blob );
+	}
+
+	public function test_any_user_carrying_the_agent_meta_makes_outside_grants_revoked_or_not(): void {
+		$author = (int) $this->row( $this->approve() )['user_id'];
+		$boss   = (int) $this->row( $this->approve( 'boss@example.com', 'administrator' ) )['user_id'];
+		list( , $gone ) = $this->revoked( 'gone@example.com' );
+		$person = self::factory()->user->create( array( 'role' => 'administrator' ) );
+
+		$this->assertTrue( apply_filters( 'aiwm_grant_outside', false, $author, 'c' ), 'an Author agent' );
+		$this->assertTrue( apply_filters( 'aiwm_grant_outside', false, $boss, 'c' ), 'an Administrator agent' );
+		$this->assertTrue( apply_filters( 'aiwm_grant_outside', false, $gone, 'c' ), 'a revoked agent\'s user: fail closed' );
+		$this->assertFalse( apply_filters( 'aiwm_grant_outside', false, $person, 'c' ), 'a person is inside' );
+		$this->assertTrue( apply_filters( 'aiwm_grant_outside', true, $person, 'c' ), 'another add-on\'s mark stays' );
+		$this->assertFalse( apply_filters( 'aiwm_grant_outside', false, 0, 'c' ) );
+	}
+
+	public function test_the_upgrade_resets_every_agent_users_connections_once(): void {
+		list( , $gone ) = $this->revoked( 'gone@example.com' );
+		$live           = (int) $this->row( $this->approve() )['user_id'];
+		$person         = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$grants         = array(
+			'live'   => $this->grant_for( $live ),
+			'gone'   => $this->grant_for( $gone ),
+			'person' => $this->grant_for( $person ),
+		);
+		delete_option( Agents::RESET_OPTION );
+
+		\AIWithMeAgentLogin\Plugin::start( true );
+		$this->assertTrue( $this->grant_revoked( $grants['live'] ), 'a live agent\'s grant' );
+		$this->assertTrue( $this->grant_revoked( $grants['gone'] ), 'a revoked agent\'s user\'s grant' );
+		$this->assertFalse( $this->grant_revoked( $grants['person'] ), 'a person\'s grant stays' );
+		$this->assertSame( 2, $this->events( 'connections_reset' ) );
+
+		$again = $this->grant_for( $live );
+		\AIWithMeAgentLogin\Plugin::start( true );
+		$this->assertFalse( $this->grant_revoked( $again ), 'the next load revokes nothing more' );
+		$this->assertSame( 2, $this->events( 'connections_reset' ) );
+	}
+
+	public function test_a_failed_revoke_leaves_the_upgrade_reset_to_try_again(): void {
+		$this->grant_for( (int) $this->row( $this->approve() )['user_id'] );
+		delete_option( Agents::RESET_OPTION );
+		$fail = static fn( $q ) => str_contains( $q, 'SET revoked_at' ) ? 'UPDATE aiwm_no_such_table SET x = 1' : $q;
+		add_filter( 'query', $fail, 1 );
+		$GLOBALS['wpdb']->suppress_errors( true );
+		$this->assertFalse( Agents::reset_connections() );
+		$GLOBALS['wpdb']->suppress_errors( false );
+		remove_filter( 'query', $fail, 1 );
+		$this->assertFalse( get_option( Agents::RESET_OPTION ), 'not marked done' );
+		$this->assertTrue( Agents::reset_connections() );
+		$this->assertSame( '1', get_option( Agents::RESET_OPTION ) );
+	}
+
+	public function test_activation_revokes_a_grant_made_while_the_add_on_was_off_before_the_role_returns(): void {
+		$id  = $this->approve();
+		$uid = (int) $this->row( $id )['user_id'];
+		Agents::strip_all();
+		$this->assertSame( array(), get_userdata( $uid )->roles, 'control: off, no role' );
+		$grant = $this->grant_for( $uid );
+
+		$revoked_when_role_set = null;
+		add_action(
+			'set_user_role',
+			function () use ( &$revoked_when_role_set, $grant ) {
+				$revoked_when_role_set = $this->grant_revoked( $grant );
+			}
+		);
+		Agents::restore_all();
+		$this->assertTrue( $revoked_when_role_set, 'gone before the role came back' );
+		$this->assertSame( array( 'author' ), get_userdata( $uid )->roles );
+		$this->assertSame( 1, $this->events( 'connections_reset' ) );
+	}
+
+	public function test_a_real_grant_by_an_agent_user_stores_outside_1_revoked_included(): void {
+		$author = (int) $this->row( $this->approve() )['user_id'];
+		list( , $gone ) = $this->revoked( 'gone@example.com' );
+		$person = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$this->assertSame( 1, $this->outside( $this->grant_for( $author, 'author' ) ), 'an Author agent' );
+		$this->assertSame( 1, $this->outside( $this->grant_for( $gone ) ), 'a revoked agent\'s user, at drafts' );
+		$this->assertSame( 0, $this->outside( $this->grant_for( $person, 'editor' ) ), 'a person' );
+	}
+
+	public function test_an_author_agent_is_refused_an_editor_or_administrator_grant(): void {
+		$author = (int) $this->row( $this->approve() )['user_id'];
+		foreach ( array( 'editor', 'administrator' ) as $role ) {
+			$this->assertSame( 0, \AIWithMe\OAuth\Tokens::create_grant( $this->client_id(), $author, array(), $role ), $role );
+		}
+		$this->assertSame( 1, $this->outside( $this->grant_for( $author, 'author' ) ), 'control: author is allowed, and outside' );
+	}
+
+	public function test_the_upgrade_reset_waits_for_a_core_that_stores_the_mark(): void {
+		$this->assertTrue( Agents::core_marks(), 'control: this core stores the mark' );
+		$grant = $this->grant_for( (int) $this->row( $this->approve() )['user_id'] );
+		delete_option( Agents::RESET_OPTION );
+
+		// An older core: its grants table has no outside column.
+		$old = static fn( $q ) => preg_match( '/^SHOW COLUMNS FROM .*aiwm_grants.* LIKE .outside./', $q ) ? 'SELECT 1 FROM DUAL WHERE 1 = 0' : $q;
+		add_filter( 'query', $old );
+		$this->assertFalse( Agents::core_marks() );
+		\AIWithMeAgentLogin\Plugin::start( true );
+		$this->assertFalse( $this->grant_revoked( $grant ), 'no reset against a core with no mark' );
+		$this->assertSame( 0, $this->events( 'connections_reset' ) );
+		$this->assertTrue( Agents::reset_connections(), 'activation still revokes' );
+		$this->assertTrue( $this->grant_revoked( $grant ) );
+		$this->assertFalse( get_option( Agents::RESET_OPTION ), 'but is not recorded as the upgrade reset' );
+		remove_filter( 'query', $old );
+
+		// Core upgrades: the next load runs the reset and records it.
+		\AIWithMeAgentLogin\Plugin::start( true );
+		$this->assertSame( '1', get_option( Agents::RESET_OPTION ) );
+		$this->assertSame( 2, $this->events( 'connections_reset' ) );
+	}
+
+	public function test_activation_keeps_roles_off_when_the_reset_fails(): void {
+		$uid = (int) $this->row( $this->approve() )['user_id'];
+		Agents::strip_all();
+		$grant = $this->grant_for( $uid );
+		$fail  = static fn( $q ) => str_contains( $q, 'SET revoked_at' ) ? 'UPDATE aiwm_no_such_table SET x = 1' : $q;
+		add_filter( 'query', $fail, 1 );
+		$GLOBALS['wpdb']->suppress_errors( true );
+		Agents::restore_all();
+		Agents::restore_all(); // a later load that retries and fails again logs nothing new
+		$GLOBALS['wpdb']->suppress_errors( false );
+		remove_filter( 'query', $fail, 1 );
+		$this->assertFalse( $this->grant_revoked( $grant ), 'control: the grant made while off is still live' );
+		$this->assertSame( array(), get_userdata( $uid )->roles, 'no role back beside a live connection' );
+		$this->assertSame( 1, $this->events( 'reset_failed' ) );
+		$this->assertSame( '1', get_option( Agents::RESTORE_PENDING_OPTION ) );
+	}
+
+	public function test_the_next_load_retries_and_gives_roles_back_once_the_reset_works(): void {
+		$uid = (int) $this->row( $this->approve() )['user_id'];
+		Agents::strip_all();
+		$grant = $this->grant_for( $uid );
+		update_option( Agents::RESTORE_PENDING_OPTION, '1', false );
+		\AIWithMeAgentLogin\Plugin::start( true );
+		$this->assertTrue( $this->grant_revoked( $grant ) );
+		$this->assertSame( array( 'author' ), get_userdata( $uid )->roles );
+		$this->assertFalse( get_option( Agents::RESTORE_PENDING_OPTION ) );
+		$this->assertSame( 0, $this->events( 'reset_failed' ) );
 	}
 }

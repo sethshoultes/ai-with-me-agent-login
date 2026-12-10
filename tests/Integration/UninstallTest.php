@@ -1,6 +1,6 @@
 <?php
 /**
- * Deleting the plugin drops its tables and options.
+ * Deleting the plugin revokes every agent user's connections and drops its tables and options.
  *
  * @package AIWithMeAgentLogin
  */
@@ -30,6 +30,14 @@ class UninstallTest extends WP_UnitTestCase {
 		$this->assertTrue( wp_check_password( 'old-pass', get_userdata( $agent_uid )->user_pass ), 'control: the old password validates' );
 		$meta_user = self::factory()->user->create();
 		update_user_meta( $meta_user, \AIWithMeAgentLogin\Agents::META, '5' );
+		// Each agent user's AI connection, a user whose agent row is gone included (#97).
+		$grants = array();
+		foreach ( array( $agent_uid, $meta_user ) as $uid ) {
+			$client   = \AIWithMe\OAuth\Clients::register( array( 'redirect_uris' => array( 'http://127.0.0.1:8123/cb' ), 'client_name' => 'Test app' ) );
+			$grants[] = \AIWithMe\OAuth\Tokens::create_grant( $client['client_id'], $uid, array(), 'drafts' );
+		}
+		update_option( \AIWithMeAgentLogin\Agents::RESET_OPTION, '1' );
+		update_option( \AIWithMeAgentLogin\Agents::RESTORE_PENDING_OPTION, '1' );
 		update_option( \AIWithMeAgentLogin\MailCheck::PENDING_OPTION, array( 'hash' => 'x' ) );
 		update_option( \AIWithMeAgentLogin\MailCheck::CONFIRMED_OPTION, '2026-01-01 00:00:00' );
 		wp_schedule_single_event( time() + 60, \AIWithMeAgentLogin\Request::SEND_EVENT, array( 7 ) );
@@ -53,5 +61,11 @@ class UninstallTest extends WP_UnitTestCase {
 		$this->assertSame( array(), get_userdata( $agent_uid )->roles, 'uninstall leaves the agent with no role' );
 		$this->assertSame( '', get_user_meta( $meta_user, \AIWithMeAgentLogin\Agents::META, true ) );
 		$this->assertFalse( wp_next_scheduled( \AIWithMeAgentLogin\Request::SEND_EVENT, array( 7 ) ) );
+		$this->assertFalse( get_option( \AIWithMeAgentLogin\Agents::RESET_OPTION ) );
+		$this->assertFalse( get_option( \AIWithMeAgentLogin\Agents::RESTORE_PENDING_OPTION ) );
+		global $wpdb;
+		foreach ( $grants as $grant ) {
+			$this->assertNotNull( $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $grant ) ), 'every agent user\'s grant is revoked' );
+		}
 	}
 }

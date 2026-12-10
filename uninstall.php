@@ -1,7 +1,7 @@
 <?php
 /**
- * Runs when the plugin is deleted: takes every agent's role away, drops the tables and deletes the options. The users stay,
- * with no role, for the owner to delete.
+ * Runs when the plugin is deleted: revokes every agent user's AI connections, takes every agent's role away, drops the
+ * tables and deletes the options. The users stay, with no role and no connection, for the owner to delete.
  *
  * @package AIWithMeAgentLogin
  */
@@ -15,10 +15,13 @@ require_once __DIR__ . '/src/Agents.php';
 require_once __DIR__ . '/src/MailCheck.php';
 require_once __DIR__ . '/src/Request.php';
 
+\AIWithMeAgentLogin\Agents::reset_connections(); // before the meta that finds these users is deleted below (#97).
 \AIWithMeAgentLogin\Agents::strip_all();
 \AIWithMeAgentLogin\Agents::scramble_passwords(); // before the meta that finds these users is deleted below.
 \AIWithMeAgentLogin\Schema::drop();
 delete_option( \AIWithMeAgentLogin\Events::UNAPPROVED_OPTION );
+delete_option( \AIWithMeAgentLogin\Agents::RESET_OPTION );
+delete_option( \AIWithMeAgentLogin\Agents::RESTORE_PENDING_OPTION );
 delete_metadata( 'user', 0, \AIWithMeAgentLogin\Agents::META, '', true );
 // Core's rate-limit counters for this add-on's buckets (agent_link_ip, agent_login_address, _ip, _site, _mail_test). Core's own counters stay.
 global $wpdb;

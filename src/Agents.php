@@ -20,12 +20,19 @@ final class Agents {
 	/** The user meta that marks an agent user and holds its row id. */
 	public const META = 'aiwm_agent_login';
 
+	/** Set once every agent user's connections were reset under the outside mark (#97), so the upgrade reset runs once. */
+	public const RESET_OPTION = 'aiwm_agent_login_connections_reset';
+
+	/** Set while activation's connection reset failed, so roles stay off and the next load with core tries the restore again. */
+	public const RESTORE_PENDING_OPTION = 'aiwm_agent_login_restore_pending';
+
 	/** True only while this add-on removes roles itself, so the role-sync hooks leave the row alone. */
 	public static bool $syncing_off = false;
 
-	/** Registers the deleted-user and role-sync hooks; they need no core. */
+	/** Registers the deleted-user, role-sync and outside-mark hooks; they need no core. */
 	public static function hook(): void {
 		add_action( 'deleted_user', array( self::class, 'on_deleted_user' ) );
+		add_filter( 'aiwm_grant_outside', array( self::class, 'mark_outside' ), 10, 2 );
 		add_action( 'set_user_role', array( self::class, 'sync_role' ) );
 		add_action( 'add_user_role', array( self::class, 'sync_role' ) );
 		add_action( 'remove_user_role', array( self::class, 'sync_role' ) );
@@ -34,6 +41,54 @@ final class Agents {
 	/** Whether a user is an agent user, which carries the row id in its meta. */
 	public static function is_agent( int $user_id ): bool {
 		return $user_id > 0 && '' !== (string) get_user_meta( $user_id, self::META, true );
+	}
+
+	/**
+	 * On core's aiwm_grant_outside: a grant made by any user carrying the agent meta, revoked or not, is outside, so it can
+	 * never get settings_on (#97). It fails closed: an agent user is never inside, whatever its row says.
+	 *
+	 * @param mixed $outside What the filter holds so far.
+	 * @param mixed $user_id The user making the grant.
+	 */
+	public static function mark_outside( $outside, $user_id ): bool {
+		return (bool) $outside || self::is_agent( (int) $user_id );
+	}
+
+	/**
+	 * Revokes the AI connections of every user carrying the agent meta, revoked agents' users included, logging
+	 * connections_reset for each. Run on the upgrade that adds the mark, on activation and on uninstall, so no agent user
+	 * keeps a grant made without the mark. It is recorded as done only when core stores the mark, so a reset against an
+	 * older core runs again once core upgrades. False when core is not loaded or a revoke failed; the upgrade reset then
+	 * tries again on the next load.
+	 */
+	public static function reset_connections(): bool {
+		if ( ! class_exists( '\AIWithMe\OAuth\Tokens' ) ) {
+			return false;
+		}
+		$ok = true;
+		foreach ( self::agent_user_ids() as $id ) {
+			if ( is_wp_error( \AIWithMe\OAuth\Tokens::revoke_user( $id ) ) ) {
+				$ok = false;
+				continue;
+			}
+			Events::log( 'connections_reset', (int) get_user_meta( $id, self::META, true ) );
+		}
+		if ( $ok && self::core_marks() ) {
+			update_option( self::RESET_OPTION, '1', false );
+		}
+		return $ok;
+	}
+
+	/**
+	 * Whether core stores the outside mark: its grants table has the outside column (#97). The table, not core's
+	 * Schema::VERSION, since core's code can run a load ahead of its own upgrade.
+	 */
+	public static function core_marks(): bool {
+		global $wpdb;
+		$was = $wpdb->suppress_errors( true );
+		$col = $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $wpdb->prefix . 'aiwm_grants', 'outside' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a schema check.
+		$wpdb->suppress_errors( $was );
+		return null !== $col;
 	}
 
 	/** The keyed hash of an address, as the rows store it. */
@@ -134,14 +189,23 @@ final class Agents {
 	}
 
 	/**
-	 * On activation: ends the sessions of every agent user, then gives each live row its role back.
+	 * On activation: ends the sessions and AI connections of every agent user, then gives each live row its role back. A
+	 * grant made while the add-on was off carried no mark, so it is gone before the role and the mark come back (#97).
 	 * A user the row no longer describes is revoked and left without a role; a user the owner gave a role while the add-on was off keeps it, and the row learns it.
+	 * If core is loaded and a revoke fails, no role comes back: the restore is marked pending and the next load tries again.
 	 */
 	public static function restore_all(): void {
 		foreach ( self::rows( '1 = 1' ) as $row ) {
 			if ( get_userdata( (int) $row['user_id'] ) ) {
 				WP_Session_Tokens::get_instance( (int) $row['user_id'] )->destroy_all();
 			}
+		}
+		if ( ! self::reset_connections() && class_exists( '\AIWithMe\OAuth\Tokens' ) ) {
+			if ( false === get_option( self::RESTORE_PENDING_OPTION ) ) {
+				Events::log( 'reset_failed' ); // once, when the restore first goes pending, not on every load that retries it.
+				update_option( self::RESTORE_PENDING_OPTION, '1', false );
+			}
+			return;
 		}
 		global $wpdb;
 		foreach ( self::rows( 'revoked_at IS NULL AND deleted = 0' ) as $row ) {
@@ -168,19 +232,32 @@ final class Agents {
 				self::set_role_quietly( $user, (string) $row['role'] );
 			}
 		}
+		delete_option( self::RESTORE_PENDING_OPTION );
 	}
 
 	/** Gives every user that carries the agent meta a fresh random password, so a hash set before the guards existed cannot outlive the add-on. */
 	public static function scramble_passwords(): void {
-		foreach ( get_users(
-			array(
-				'meta_key'     => self::META, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				'meta_compare' => 'EXISTS',
-				'fields'       => 'ID',
-			)
-		) as $id ) {
-			wp_set_password( wp_generate_password( 64, true, true ), (int) $id );
+		foreach ( self::agent_user_ids() as $id ) {
+			wp_set_password( wp_generate_password( 64, true, true ), $id );
 		}
+	}
+
+	/**
+	 * Every user that carries the agent meta, whatever its row says.
+	 *
+	 * @return int[]
+	 */
+	private static function agent_user_ids(): array {
+		return array_map(
+			'intval',
+			get_users(
+				array(
+					'meta_key'     => self::META, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+					'meta_compare' => 'EXISTS',
+					'fields'       => 'ID',
+				)
+			)
+		);
 	}
 
 	/** On deactivation: every live agent holds nothing, has no session and no live link. The rows keep their roles. */
