@@ -46,7 +46,7 @@ final class Plugin {
 			return;
 		}
 		self::register_updates();
-		// Once core stores the outside mark, every agent user's connections are reset once (#97); against an older core
+		// Once core stores the outside mark, every agent user's connections are reset once; against an older core
 		// it waits, so it still runs after core upgrades. An activation whose reset failed is retried first; it resets too.
 		if ( false !== get_option( Agents::RESTORE_PENDING_OPTION ) ) {
 			Agents::restore_all();

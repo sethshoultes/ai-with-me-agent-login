@@ -30,7 +30,7 @@ class UninstallTest extends WP_UnitTestCase {
 		$this->assertTrue( wp_check_password( 'old-pass', get_userdata( $agent_uid )->user_pass ), 'control: the old password validates' );
 		$meta_user = self::factory()->user->create();
 		update_user_meta( $meta_user, \AIWithMeAgentLogin\Agents::META, '5' );
-		// Each agent user's AI connection, a user whose agent row is gone included (#97).
+		// Each agent user's AI connection, a user whose agent row is gone included.
 		$grants = array();
 		foreach ( array( $agent_uid, $meta_user ) as $uid ) {
 			$client   = \AIWithMe\OAuth\Clients::register( array( 'redirect_uris' => array( 'http://127.0.0.1:8123/cb' ), 'client_name' => 'Test app' ) );

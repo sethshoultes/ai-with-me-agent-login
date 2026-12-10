@@ -209,7 +209,7 @@ final class Link {
 	}
 
 	/**
-	 * After a claim of one row, by link or by code: re-checks the agent now, runs wp_authenticate_user, then signs in.
+	 * After a claim of one row, by link or by code: re-checks the agent now, runs wp_authenticate_user, checks core stores the outside mark, then signs in.
 	 *
 	 * @param int    $link_id  The claimed row.
 	 * @param int    $agent_id Its agent.
@@ -229,6 +229,10 @@ final class Link {
 		$checked = apply_filters( 'wp_authenticate_user', $user, '' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook, fired as wp-login.php does.
 		if ( $checked instanceof WP_Error ) {
 			return self::refuse_claimed( $link_id, $agent_id, 'refused_auth', __( 'This account cannot sign in right now.', 'ai-with-me-agent-login' ) );
+		}
+		// A core that does not store the outside mark could give an app this agent connects settings control.
+		if ( ! Agents::core_marks() ) {
+			return self::refuse_claimed( $link_id, $agent_id, 'refused_core', __( 'This account cannot sign in right now.', 'ai-with-me-agent-login' ) );
 		}
 		return self::sign_in( $agent_id, $user, $to );
 	}
