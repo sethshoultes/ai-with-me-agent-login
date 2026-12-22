@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
 Requires Plugins: ai-with-me
-Stable tag: 0.1.3
+Stable tag: 0.1.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,10 @@ This is an add-on for AI With Me. It does not run on multisite. Needs AI With Me
 2. Install and activate AI With Me Agent sign-in.
 
 == Changelog ==
+
+= 0.1.4 =
+* The plugin names its author, Seth Shoultes, so WordPress's Plugins screen shows who made it.
+* With a version of AI With Me too old to mark agents' AI app connections, the other admin screens now say so too, not only the Agent sign-in page.
 
 = 0.1.3 =
 * With a version of AI With Me older than 0.4.17, no agent can be approved and no agent can sign in, because that version cannot keep an agent's AI app connections away from AI With Me's own settings. The Agent sign-in page says to update AI With Me, and its approve button is turned off until then.

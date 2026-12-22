@@ -91,6 +91,16 @@ final class Agents {
 		return null !== $col;
 	}
 
+	/** Whether any agent is approved and not revoked. */
+	public static function has_live(): bool {
+		return array() !== self::rows( 'revoked_at IS NULL AND deleted = 0' );
+	}
+
+	/** Why approved agents can't sign in on a core that does not store the outside mark, for other admin screens. */
+	public static function core_too_old_for_live(): string {
+		return __( "Your approved agents can't sign in until AI With Me is updated to 0.4.17 or later.", 'ai-with-me-agent-login' );
+	}
+
 	/** Why no agent is approved on a core that does not store the outside mark; the page shows it too. */
 	public static function core_too_old(): string {
 		return __( "Update AI With Me to 0.4.17 or later before approving an agent. Older versions can't keep an agent's AI apps away from your settings.", 'ai-with-me-agent-login' );

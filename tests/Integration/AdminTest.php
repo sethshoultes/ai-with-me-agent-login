@@ -298,4 +298,36 @@ class AdminTest extends WP_UnitTestCase {
 		remove_filter( 'query', $old );
 		$this->assertNotNull( Agents::row( (int) $gone )['revoked_at'], 'and can still be revoked' );
 	}
+
+	public function test_other_admin_screens_say_approved_agents_cant_sign_in_on_an_older_core(): void {
+		$notice = static function (): string {
+			ob_start();
+			Admin::core_notice();
+			return (string) ob_get_clean();
+		};
+		$says = esc_html( "Your approved agents can't sign in until AI With Me is updated to 0.4.17 or later." );
+		$old  = static fn( $q ) => preg_match( '/^SHOW COLUMNS FROM .*aiwm_grants.* LIKE .outside./', $q ) ? 'SELECT 1 FROM DUAL WHERE 1 = 0' : $q;
+		Admin::add_page();
+		set_current_screen( 'dashboard' );
+
+		add_filter( 'query', $old );
+		$this->assertSame( '', $notice(), 'no live agent: nothing to warn about' );
+		remove_filter( 'query', $old );
+
+		Agents::approve( 'muse@example.com', 'author', $this->admin );
+		$this->assertSame( '', $notice(), 'control: this core stores the mark' );
+
+		add_filter( 'query', $old );
+		$shown = $notice();
+		$this->assertStringContainsString( '<div class="notice notice-warning"><p>' . $says, $shown );
+		$this->assertStringContainsString( 'href="' . esc_url( Admin::url() ) . '"', $shown, 'it links to the add-on page' );
+
+		set_current_screen( get_plugin_page_hookname( Admin::SLUG, Admin::parent_for( Admin::core_menu() ) ) );
+		$this->assertSame( '', $notice(), 'the add-on page says it already' );
+
+		set_current_screen( 'dashboard' );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( '', $notice(), 'only for those who manage options' );
+		remove_filter( 'query', $old );
+	}
 }
