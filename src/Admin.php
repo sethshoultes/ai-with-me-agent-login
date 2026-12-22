@@ -30,6 +30,24 @@ final class Admin {
 		add_action( 'admin_page_access_denied', array( self::class, 'redirect_old' ) );
 		add_action( 'admin_post_' . self::APPROVE, array( self::class, 'post_approve' ) );
 		add_action( 'admin_post_' . self::REVOKE, array( self::class, 'post_revoke' ) );
+		add_action( 'admin_notices', array( self::class, 'core_notice' ) );
+	}
+
+	/**
+	 * On admin_notices, on every screen but this add-on's own page (which already says it): when the installed core
+	 * can't store the outside mark and agents are approved, an administrator learns they can't sign in.
+	 */
+	public static function core_notice(): void {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! current_user_can( 'manage_options' ) || ( $screen && '' !== self::$hook && self::$hook === $screen->id ) || Agents::core_marks() || ! Agents::has_live() ) {
+			return;
+		}
+		printf(
+			'<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>',
+			esc_html( Agents::core_too_old_for_live() ),
+			esc_url( self::url() ),
+			esc_html__( 'Agent sign-in', 'ai-with-me-agent-login' )
+		);
 	}
 
 	/** AI With Me's own admin menu, when the installed core has one. */
